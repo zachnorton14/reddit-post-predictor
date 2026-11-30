@@ -1,0 +1,146 @@
+# Reddit post predictor
+
+Predicts which Reddit text posts will reach the top 10% of engagement in their subreddit and calendar quarter,
+and ships the model through a CI/CD pipeline. The pipeline trains on an NCSU VCL GPU, gates each release against
+the model already deployed, and serves the winner on a VCL staging instance.
+
+The model that ships today is a fine-tuned MiniLM trained on r/dadjokes (`candidate.yaml`). It is scored on every
+subreddit in the dataset.
+
+- **Engagement:** `log1p(max(score, 0)) + log1p(max(num_comments, 0))`. The label is the top 10% within the
+  post's subreddit and quarter.
+- **Splits by time:** train before 2024, validation 2024, test January 2025 to February 2026.
+- **Metrics:** `pr_auc` (average precision), `top10_hit_rate` and `spearman`, macro-averaged over subreddits.
+
+Team: Jonathan Duran-Ortiz, Zach Norton, Cooper Sizemore. Proposal: [`DevOps Project Proposal.txt`](DevOps%20Project%20Proposal.txt).
+
+## Where to read next
+
+| You want to | Read |
+|---|---|
+| Change anything (branch rules, checks, data rules) | [`AGENTS.md`](AGENTS.md) (also for coding agents; `CLAUDE.md` points to it) |
+| Understand the workflows, VCL, secrets, storage, staging, rollback | [`docs/pipeline.md`](docs/pipeline.md) |
+| Name, change or ship the model | [`.claude/skills/model-release/SKILL.md`](.claude/skills/model-release/SKILL.md) |
+| Run a research experiment on the GPU | [`experiments/README.md`](experiments/README.md) |
+| Use the VCL client by hand | [`vcl/README.md`](vcl/README.md) |
+| See experiment results and decisions (newest first) | [`PROJECT_NOTES.md`](PROJECT_NOTES.md), [`MODEL_LOG.md`](MODEL_LOG.md), [`PROTOTYPES.md`](PROTOTYPES.md) |
+| See the project's progress against the proposal | [`status_report.md`](status_report.md) |
+
+## Quick start
+
+```sh
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt        # full: torch, transformers, notebooks
+pip install -r requirements-ci.txt     # lint and tests only (what CI installs)
+echo "HF_TOKEN=..." > .env             # ignored by git
+
+ruff check .
+pytest -q tests
+```
+
+The dataset is [`jbduran/textonly-subreddit-predictors`](https://huggingface.co/datasets/jbduran/textonly-subreddit-predictors)
+on Hugging Face. Local copies go in `data/`, which git ignores.
+
+## How a model ships
+
+```
+feature branch ──► dev ──► release (staging on VCL) ──► main (production on Kubernetes, not built yet)
+```
+
+1. **Experiment** on a feature branch: push `experiments/<name>.yaml`. Each run trains on a VCL GPU, is scored on
+   validation and is stored on Hugging Face. The results table is posted on the PR.
+2. **Choose** on validation: point `candidate.yaml` at the run and merge into `dev`. Nothing trains on merge.
+3. **Gate:** a `dev` → `release` PR runs `release-check`. It scores the candidate and the model on staging on the
+   same pinned test data, and fails if `pr_auc` or `top10_hit_rate` drops more than 0.01.
+4. **Stage:** merging into `release` runs `deploy`. It builds a CPU inference image with the scored weights, serves
+   it on a VCL instance, and publishes the GitHub pre-release `rc-<n>`.
+5. **Production** (merge into `main`): planned in issue #38. It will deploy the staged image to Kubernetes and
+   promote the model to champion on Hugging Face.
+
+## Workflows (`.github/workflows/`)
+
+Full details, including runners and secrets: [`docs/pipeline.md`](docs/pipeline.md).
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| [`ci.yml`](.github/workflows/ci.yml) | PR into `dev`; manual | Ruff and pytest (job `lint-test`, required on `dev`) |
+| [`data-validation.yml`](.github/workflows/data-validation.yml) | PR into `dev` that changes dataset code; HF dataset webhook (via `webhook_relay/`); manual | checks the dataset's columns, missing values, time splits and leakage (`validate_dataset.py`) |
+| [`experiment.yml`](.github/workflows/experiment.yml) | push to a feature branch that changes `experiments/*.yaml`; manual | trains every listed run on a VCL L40S, scores on validation, stores the runs on HF, posts a table on the PR |
+| [`release-check.yml`](.github/workflows/release-check.yml) | PR from `dev` into `release` | scores the `candidate.yaml` model against the latest `rc-<n>` (else the champion) on test; job `trained-candidate` is required on `release` |
+| [`deploy.yml`](.github/workflows/deploy.yml) | push to `release` | builds the serve image, deploys it to the VCL staging instance, checks `/health` and `/predict`, publishes `rc-<n>` |
+| [`train-eval.yml`](.github/workflows/train-eval.yml) | manual only | retrains `pipeline/train.py`'s model on a VCL GPU and uploads it to HF |
+| [`train-eval-modal.yml`](.github/workflows/train-eval-modal.yml) | manual only | the same on a Modal GPU, a paid fallback for when VCL is unavailable |
+| [`vcl-cleanup.yml`](.github/workflows/vcl-cleanup.yml) | every 30 minutes; manual | ends VCL reservations that a crashed job left open |
+
+The GPU jobs run on one self-hosted controller, which reserves VCL instances with the `vcl/` client and sets them
+up with Ansible (`infra/ansible/`).
+
+## Repository map
+
+### Pipeline (what the workflows run)
+
+| Path | What it is |
+|---|---|
+| [`pipeline/data.py`](pipeline/data.py) | the only way pipeline code loads data: labeled splits from a pinned dataset revision |
+| [`pipeline/train.py`](pipeline/train.py) | trains the model `train-eval` retrains and saves it with `model.json` |
+| [`pipeline/evaluate.py`](pipeline/evaluate.py) | scores any saved model by its `model.json` `type` (`LOADERS`) on every subreddit's test (or validation) split |
+| [`pipeline/experiment.py`](pipeline/experiment.py) | runs the runs listed in an experiment config and stores each on HF |
+| [`pipeline/serve.py`](pipeline/serve.py) | HTTP inference: `GET /health`, `POST /predict` |
+| [`candidate.yaml`](candidate.yaml) | the trained model the next release ships (HF folder, name, type) |
+| [`experiments/`](experiments/) | experiment configs (`<name>.yaml`) |
+| [`docker/train.Dockerfile`](docker/train.Dockerfile) | CUDA training image with the repo code |
+| [`docker/serve.Dockerfile`](docker/serve.Dockerfile) | CPU inference image with the model baked in (installs `requirements-serve.txt`) |
+| [`infra/ansible/`](infra/ansible/) | playbooks run on VCL instances: `train.yml` (train-eval), `gate.yml` (release-check), `experiment.yml`, `staging.yml` (deploy) |
+| [`infra/modal/train.py`](infra/modal/train.py) | the Modal fallback for train-eval |
+| [`vcl/`](vcl/) | Python client and CLI for the NCSU VCL API (`python -m vcl up/down/...`); profiles in `vcl/environments.yaml` |
+| [`webhook_relay/`](webhook_relay/) | Hugging Face Space that forwards dataset webhooks to GitHub to start data validation |
+| [`validate_dataset.py`](validate_dataset.py) | dataset checks used by `data-validation.yml` |
+
+### Pipeline helper scripts (`scripts/`)
+
+| Path | What it is |
+|---|---|
+| [`scripts/hf_models.py`](scripts/hf_models.py) | checks `candidate.yaml`; stores, fetches (at a pinned revision) and promotes models in the HF models repo |
+| [`scripts/compare_metrics.py`](scripts/compare_metrics.py) | the release gate: fails if the candidate regresses beyond tolerance |
+| [`scripts/release_version.py`](scripts/release_version.py) | picks the next `rc-<n>` / `model-<n>` version from git tags |
+| [`scripts/vcl_ledger.py`](scripts/vcl_ledger.py) | records the VCL reservations jobs hold, so `vcl-cleanup` can end leaked ones |
+| [`scripts/vcl_staging.py`](scripts/vcl_staging.py) | records which VCL reservation is staging, so the next deploy can replace it |
+
+### Data and research code
+
+| Path | What it is |
+|---|---|
+| [`extract_subreddits.py`](extract_subreddits.py) | builds the dataset: extracts the text-only subreddits from the Arctic Shift archive and pushes them to HF |
+| [`textonly_data.py`](textonly_data.py) | loads the dataset into DuckDB; labels, edit-marker cutting and other shared definitions |
+| [`reddit_data.py`](reddit_data.py) | loads the earlier sampled Arctic Shift shards (first EDA and baselines) |
+| [`textonly_baselines.py`](textonly_baselines.py) | baseline models (logistic regression, trees, ...) on the text-only dataset |
+| [`dadjokes_models.py`](dadjokes_models.py), [`run_dadjokes_models.py`](run_dadjokes_models.py) | single-subreddit models on r/dadjokes, including the fine-tuned MiniLM that ships |
+| [`run_new_subreddits.py`](run_new_subreddits.py) | the dadjokes baselines on the four added subreddits |
+| [`run_d1_zero_shot.py`](run_d1_zero_shot.py) | zero-shot scores from Liquid AI's d1 model |
+| [`prototype_models.py`](prototype_models.py), [`run_prototypes.py`](run_prototypes.py) | neural prototypes (MiniLM, DeBERTa, setup/punchline) with posting-time metadata; validation-only selection |
+| [`run_pooling.py`](run_pooling.py) | input, timing and pooling ladder; the runner the experiment configs use |
+| [`predict_prototypes.py`](predict_prototypes.py), [`analyze_prototypes.py`](analyze_prototypes.py) | score new posts with a saved prototype; diagnostics on frozen predictions |
+| [`training_recovery.py`](training_recovery.py) | checkpoint snapshots for long local runs |
+| [`scripts/ceiling_check.py`](scripts/ceiling_check.py), [`scripts/good_post_check.py`](scripts/good_post_check.py), [`scripts/deberta_ensemble.py`](scripts/deberta_ensemble.py) | research analyses written up in `PROJECT_NOTES.md` |
+| [`text_subreddits.csv`](text_subreddits.csv) | the candidate subreddits considered for the text-only dataset |
+| `*.ipynb` | exploration and plots: `eda`, `baselines` (first sample); `textonly_eda`, `textonly_baselines` (text-only dataset); `results` (report figures) |
+| [`results/`](results/) | small result tables and plots, one folder per experiment |
+
+### Tests and config
+
+| Path | What it is |
+|---|---|
+| [`tests/`](tests/) | pytest suite, one file per module (`test_pipeline.py`, `test_serve.py`, `test_vcl.py`, ...). CI has no torch, GPU or network; tests that need torch skip themselves |
+| `requirements.txt`, `requirements-ci.txt`, `requirements-serve.txt` | full environment; CI lint and tests; inference image |
+| `ruff.toml` | lint rules (line length 130, notebooks excluded) |
+
+## Outside the repo
+
+| What | Where |
+|---|---|
+| Dataset | HF dataset `jbduran/textonly-subreddit-predictors` (pinned by revision in the pipeline) |
+| Model weights, experiment runs, `champion.json` | HF model repo `zachnorton03/reddit-post-predictor-models` |
+| Training and serve images | GHCR: `ghcr.io/zachnorton14/reddit-post-predictor/train` and `/serve` |
+| Release candidates | GitHub pre-releases `rc-<n>`, each with `release.json` |
+| GPU and staging machines | NCSU VCL, reserved by the self-hosted controller |
+| Dataset webhook relay | a Hugging Face Docker Space running `webhook_relay/` |
