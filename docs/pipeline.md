@@ -169,7 +169,8 @@ Research runs (new architectures, seeds, settings) go through `experiment.yml`, 
 model ships, by the blocking gate.
 
 1. On a feature branch, add `experiments/<name>.yaml` (format below, and in `pipeline/experiment.py`). Pushing the
-   branch starts the workflow. To re-run without a change: `gh workflow run experiment.yml --ref <branch> -f
+   branch starts the workflow. It runs only the configs the push changed that also differ from `dev`, so merging
+   `dev` into your branch doesn't re-run other people's experiments. To re-run without a change: `gh workflow run experiment.yml --ref <branch> -f
    config=experiments/<name>.yaml`.
 2. One L40S reservation (up to 10 hours) runs every listed run in order through the config's `runner` script.
    Each finished run is uploaded from the GPU instance to `zachnorton03/reddit-post-predictor-models` at
