@@ -1,6 +1,6 @@
 # CI/CD pipeline
 
-Branch flow: feature branch → `dev` → `release` (staging on VCL) → `main` (production on Kubernetes, not built yet).
+Branch flow: feature branch → `dev` → `release` (staging on VCL) → `main` (production on Kubernetes on VCL).
 A model is trained once and then only scored.
 
 1. **Experiment, on a feature branch:** push `experiments/<name>.yaml`. `experiment` trains each listed run on a
@@ -29,6 +29,10 @@ A model is trained once and then only scored.
 | `experiment.yml` | push to a feature branch that changes `experiments/*.yaml`; manual (`-f config=...`) | hosted + self-hosted controller | runs every listed research run on a VCL L40S, validation only; stores each on HF; posts a table on the PR (see "Experiments"). Advisory, never blocks. |
 | `vcl-cleanup.yml` | every 30 minutes; manual | self-hosted controller | ends reservations that a pipeline job recorded but couldn't end (`scripts/vcl_ledger.py`) |
 | `deploy.yml` | push to `release` | hosted + self-hosted controller | downloads the weights at the revision `release-check` scored, builds the CPU inference image, serves it on a VCL `cpu-staging` instance and checks it answers, publishes the pre-release `rc-<n>` with `release.json` (see "Staging"). No promotion. |
+| `deploy-production.yml` | push to `main`; manual | hosted + self-hosted controller | finds the `rc-<n>` staged at the merged release commit, rolls its image out to k3s on the VCL `cpu-production` instance under traffic (`production-rollout.yml`), then tags `serve:model-<n>`, promotes on HF and publishes `model-<n>` (see "Production") |
+| `production-provision.yml` | manual | hosted + self-hosted controller | brings production up with the current champion ahead of a demo; promotes nothing |
+| `rollback-drill.yml` | manual (`scenario`: `broken-release`, `undo-last-release`) | self-hosted controller | on the live production cluster, under traffic: a release whose model doesn't load is rolled back automatically, or the last release is undone; passes only with zero failed requests |
+| `production-rollout.yml` | called by the three above | self-hosted controller | one monitored change to production: reuse or reserve the instance, `infra/ansible/production.yml`, record it, judge the traffic report |
 
 ## Runners
 
@@ -77,10 +81,11 @@ Stored in GitHub, never in the repo. Locally, `HF_TOKEN` goes in `.env` (ignored
 | `VCL_TOKEN` | environment `vcl` | train-eval, release-check, experiment, deploy | VCL API token (vcl.ncsu.edu → Manage → User Preferences → Manage Tokens) |
 | `VCL_SSH_KEY` | environment `vcl` | train-eval, release-check, experiment, deploy | private key Ansible uses to reach the GPU instance |
 | `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | environment `modal` | train-eval-modal | Modal API token (`modal token new`). Only needed if the fallback is used. |
-| `PROD_SSH_KEY`, `KUBECONFIG_DATA` | environment `production` | nothing yet | placeholders for a production deployment; staging uses the `vcl` secrets |
 
-Environments: `vcl` (no reviewers, so runs are not blocked) and `production` (deployment branch: `release`
-only; optionally a required reviewer). `production` is not used yet: `deploy` stages on VCL with the `vcl` secrets.
+Environments: `vcl` (no reviewers, so runs are not blocked) and `production` (deployment branch: `main` only;
+optionally a required reviewer, which then also gates the provision and drill runs). The production jobs run in
+`production`, so it needs its own copy of the two VCL secrets. The cluster needs no credential in GitHub: the
+playbook runs `kubectl` on the instance over SSH.
 
 One-time setup (repo admin):
 
@@ -88,15 +93,20 @@ One-time setup (repo admin):
 gh api -X PUT repos/zachnorton14/reddit-post-predictor/environments/vcl
 gh api -X PUT repos/zachnorton14/reddit-post-predictor/environments/production \
   -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
-gh api -X POST repos/zachnorton14/reddit-post-predictor/environments/production/deployment-branch-policies -f name=release
+gh api -X POST repos/zachnorton14/reddit-post-predictor/environments/production/deployment-branch-policies -f name=main
 
 gh secret set HF_TOKEN                        # prompts for the value
 gh secret set VCL_TOKEN --env vcl
 gh secret set VCL_SSH_KEY --env vcl < ~/.ssh/id_vcl
+gh secret set VCL_TOKEN --env production
+gh secret set VCL_SSH_KEY --env production < ~/.ssh/id_vcl
 ```
 
+If `production` already allows `release`, delete that policy (`gh api repos/.../environments/production/deployment-branch-policies`
+lists them) and add `main`. `production-provision` and `rollback-drill` must then also be run from `main`.
+
 Branch protection: on `dev` require `lint-test` (CI); on `release` require `trained-candidate`
-(release-check).
+(release-check); on `main` require a pull request (from `release`).
 
 ## Contracts the workflows rely on
 
@@ -140,7 +150,7 @@ Models live in the Hugging Face repo `zachnorton03/reddit-post-predictor-models`
   repo's commit when it starts and scores the folder at that commit. `release.json` in its artifact records the
   commit as `revision`.
 - The staging deploy downloads the folder at that `revision`, so it ships exactly what was scored. It doesn't
-  promote. The production deploy (planned) will run `promote`, which adds
+  promote. The production deploy runs `promote` (after a rollout with zero failed requests), which adds
   `release.json` (and `model.json`, which experiment runs lack) next to the weights, checks that the weights there
   are unchanged from `revision`, tags that commit `model-<n>` and points `champion.json` at it
   (`{version, name, type, path, commit, revision}`). `model-<n>` matches the GitHub release `model-<n>`.
@@ -174,6 +184,8 @@ runs:
 epochs: 3                       # optional
 allow_fallback: false           # optional; true allows the RTX 2080 Ti when no L40S is free (base-size models)
 type: prototype                 # optional; the pipeline/evaluate.py loader that reads the saved runs
+eval_per_sub: 3000              # optional; validation posts scored per subreddit (default all, up to 40,000), for slow models
+from_commit: 63fb1f1            # optional; reuse the runs stored at that commit: finished runs are skipped, unscored ones are scored
 ```
 
 **Runner contract.** Called once per run, from the repo root, in the training image:

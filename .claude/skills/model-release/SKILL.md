@@ -53,6 +53,7 @@ Examples: `run_pooling-435M-deberta_large_attn4`, `dadjokes_models-22M-minilm_l6
    and promote it on Hugging Face (`release.json` next to the weights, tag `model-<n>`, `champion.json`). Until then
    there is no champion.
 
+
 To retrain `pipeline/train.py`'s model instead (for example on new data), run
 `gh workflow run train-eval.yml --ref <branch>` and set `path: models/<MODEL_NAME>/model`, `type: minilm`.
 
