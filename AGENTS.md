@@ -13,7 +13,8 @@ The model that ships today is a fine-tuned MiniLM on r/dadjokes. A CI/CD pipelin
 |---|---|
 | Any change | this file |
 | Change or ship the model, `candidate.yaml`, `pipeline/`, or `MODEL_NAME` | `.claude/skills/model-release/SKILL.md` |
-| Workflows, VCL, secrets, Hugging Face storage | `docs/pipeline.md` |
+| Workflows, VCL, secrets, Hugging Face storage, training image | `docs/pipeline.md` |
+| Roll back a bad staging release | `docs/pipeline.md` "Rolling back staging" |
 | Run research experiments on the GPU | `docs/pipeline.md` "Experiments", `pipeline/experiment.py` |
 | Experiments, results, past decisions | `PROJECT_NOTES.md` (newest first), `MODEL_LOG.md` |
 | Dataset checks and leakage rules | `validate_dataset.py`, `textonly_data.py` |
