@@ -1,0 +1,15 @@
+# What lint, tests and dataset validation need (no torch / transformers)
+duckdb>=1.1
+huggingface_hub>=0.25
+matplotlib>=3.10
+numpy
+pandas>=2.2
+pyarrow>=17
+scikit-learn>=1.5
+scipy
+fastapi
+httpx
+jinja2  # renders infra/k8s/serve.yaml.j2 in tests/test_k8s_manifest.py, as Ansible does
+pyyaml
+pytest
+ruff
