@@ -96,7 +96,7 @@ Files marked *(exists)* are in the repo; the rest do not exist yet. Each owner c
 | `candidate.yaml` *(exists)* | `path` (HF folder with the weights), `name`, `type`. Checked by `scripts/hf_models.py candidate` |
 | `infra/ansible/gate.yml` *(exists)* | on the instance: downloads the candidate (`hf_models.py fetch`) and the champion, runs `pipeline.evaluate` on both, copies `metrics.json` and `champion_metrics.json` to `{{ results_dir }}`. Extra vars: `image`, `dataset`, `revision`, `candidate_path`, `candidate_revision`, `candidate_name`, `candidate_type`, `results_dir`, and optional `baseline_path`, `baseline_revision`, `baseline_name`, `baseline_type` (downloaded instead of the champion; scored into `champion_metrics.json` either way) |
 | `docker/serve.Dockerfile` *(exists)* | CPU inference image; `COPY model/` from the build context (the scored weights, with `model.json`) to `/model`; build arg `MODEL_VERSION`; loads and scores one post at build (`python -m pipeline.serve --check /model`); serves on port 8000 |
-| `pipeline/serve.py` *(exists)* | `GET /health`, `POST /predict` `{"posts": [{"title", "body"}]}` → `{"predictions": [{"score"}]}`; serves the `model.json` types in `PREDICTORS` (`minilm`) |
+| `pipeline/serve.py` *(exists)* | `GET /health`, `POST /predict` `{"posts": [{"title", "body", optional context}]}` → `{"predictions": [{"score"}]}`; serves the `model.json` types in `PREDICTORS` (`minilm`, `prototype`) |
 | `infra/ansible/staging.yml` *(exists)* | on the `vcl` inventory group: installs Docker if needed, pulls `{{ image }}` with `$GHCR_USER`/`$GHCR_TOKEN`, runs it as container `serve` on port 8000 with `--restart unless-stopped`, checks `/health` and `/predict`. Extra vars: `image`, optional `port` |
 | `scripts/release_version.py` *(exists)* | `next <prefix> <commit>` prints the next `<prefix>-<n>` from the git tags, or the one already at `<commit>`; `latest <prefix>` prints the highest existing one |
 | `scripts/vcl_staging.py` *(exists)* | `current` prints the live staging request id; `record <image> <version>` makes `.vcl_state.json` the staging reservation (`~/.vcl-pipeline/staging.json`) |
@@ -217,9 +217,24 @@ curl -X POST localhost:8000/predict -H 'Content-Type: application/json'   -d '{"
 ```
 
 `score` is the predicted engagement, `log1p(score) + log1p(num_comments)`. Rank posts by it; it is not a
-probability. The server builds the text as training did (body cut at EDIT markers, then to 1,000 characters).
-Only the `minilm` type can be served: `prototype` runs also read posting-time metadata (such as the author's
-history) that a request doesn't carry, so `pipeline/serve.py` refuses them at start and the image build fails.
+probability. The server builds the text as training did (body cut at EDIT markers).
+
+Servable types are `minilm` and `prototype` (`PREDICTORS` in `pipeline/serve.py`). `d1` and `glide` can be scored
+by `evaluate.py` but not served: the server refuses them at start, and the image build fails.
+
+- **`minilm`** reads only the title and the body, cut to 1,000 characters.
+- **`prototype`** runs (the experiment models, such as DeBERTa) also read posting-time metadata. The server
+  computes the post's own features (lengths, `?`, digits, all caps, URL) from the title and body exactly as the
+  dataset code does. Checked on all 29,760 dadjokes validation posts: every feature matched. A request may add the
+  posting context to each post:
+
+  ```json
+  {"title": "...", "body": "...", "created_utc": 1720267200, "posts_prev_hour": 3, "posts_prev_day": 40,
+   "author_prev_posts": 12, "has_author_flair": false, "is_repost": false}
+  ```
+
+  `created_utc` defaults to now and sets the local hour, weekday and month (US Eastern). Any other field left out
+  takes its training mean, so it doesn't move the score either way. `/health` lists the fields as `context`.
 
 Locally: `python scripts/hf_models.py fetch <path> <revision> model --name <name> --type <type>`, then
 `docker build -f docker/serve.Dockerfile -t serve . && docker run -p 8000:8000 serve`.
