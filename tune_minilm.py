@@ -12,7 +12,9 @@ Models:
   study  Fine-tunes MiniLM (dadjokes_models.finetune, the shipped `minilm` type) once per trial, up to --trials times
          or --timeout-min minutes. The first trial uses the shipped settings, so the study includes the baseline. Each
          trial is scored like the release gate scores a model: macro pr_auc over every subreddit, on 2024 validation.
-         The run folder keeps the best trial's weights, trials.csv, study.db and best.json.
+         That score is also reported after every epoch. After the first five trials, a trial whose score is below the
+         median of earlier trials at the same epoch is pruned (stopped early). The run folder keeps the best trial's
+         weights, trials.csv, study.db and best.json.
   tuned  Trains once with the settings in TUNED. After a study, copy its best.json "params" into TUNED. Then the
          demo can push one config that trains the chosen model through the pipeline.
 
@@ -72,6 +74,10 @@ def save(model, out: Path, name: str):
     (out / "model.json").write_text(json.dumps(meta, indent=2))
 
 
+# The median pruner waits for this many finished trials before it prunes, so the median has something to stand on.
+PRUNE_AFTER_TRIALS = 5
+
+
 def val_scores(model, val) -> dict:
     """Macro pr_auc, top10_hit_rate and spearman over every subreddit's 2024 validation, as pipeline.evaluate does."""
     import dadjokes_models as dm
@@ -83,24 +89,35 @@ def val_scores(model, val) -> dict:
             "val_dadjokes_pr_auc": m["by_subreddit"].get("dadjokes", {}).get("pr_auc")}
 
 
-def train(data, params) -> dict:
+def epoch_score(predict, val) -> float:
+    """Macro validation pr_auc of the weights after an epoch; `predict` maps texts to predictions."""
+    import dadjokes_models as dm
+    from pipeline.evaluate import metrics
+
+    return metrics(val, predict(dm.text_of(val)), split="val")["pr_auc"]
+
+
+def train(data, params, on_epoch=None) -> dict:
     """Fine-tune MiniLM on dadjokes with `params`; returns what save() and val_scores() need."""
     import dadjokes_models as dm
 
-    return dm.finetune(data, model_name=BASE_MODEL, return_model=True, **params)["model"]
+    return dm.finetune(data, model_name=BASE_MODEL, return_model=True, on_epoch=on_epoch, **params)["model"]
 
 
 def run_study(data, val, out: Path, seed: int, trials: int, timeout_min: float, *, fixed=None, train_fn=train,
-              score_fn=val_scores, save_fn=save, name="study") -> dict:
+              score_fn=val_scores, epoch_score_fn=epoch_score, save_fn=save, name="study") -> dict:
     """Run (or resume) the study in out/study.db. Keeps the best trial's weights in `out`. Returns best.json.
 
-    `fixed` holds settings that override the suggested ones (the config's `epochs`).
+    `fixed` holds settings that override the suggested ones (the config's `epochs`). Trials report their validation
+    score after each epoch, and the median pruner stops the weak ones.
     """
     import optuna
 
     out.mkdir(parents=True, exist_ok=True)
     study = optuna.create_study(study_name="tune_minilm", storage=f"sqlite:///{out / 'study.db'}", direction="maximize",
-                                sampler=optuna.samplers.TPESampler(seed=seed), load_if_exists=True)
+                                sampler=optuna.samplers.TPESampler(seed=seed), load_if_exists=True,
+                                pruner=optuna.pruners.MedianPruner(n_startup_trials=PRUNE_AFTER_TRIALS))
+    state = optuna.trial.TrialState
     if not study.trials:
         study.enqueue_trial(SHIPPED)
 
@@ -108,18 +125,27 @@ def run_study(data, val, out: Path, seed: int, trials: int, timeout_min: float, 
         params = {**suggest(trial), **(fixed or {})}
         trial.set_user_attr("settings", params)
         t0 = time.time()
-        model = train_fn(data, params)
+
+        def on_epoch(epoch, predict):
+            score = epoch_score_fn(predict, val)
+            trial.report(score, epoch)
+            print(f"trial {trial.number} epoch {epoch + 1}: val AP {score:.4f}", flush=True)
+            if trial.should_prune():
+                trial.set_user_attr("minutes", (time.time() - t0) / 60)
+                raise optuna.TrialPruned()
+
+        model = train_fn(data, params, on_epoch)
         scores = score_fn(model, val)
         for k, v in scores.items():
             trial.set_user_attr(k, v)
         trial.set_user_attr("minutes", (time.time() - t0) / 60)
-        done = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
+        done = [t for t in study.trials if t.state == state.COMPLETE]
         if not done or scores["val_pr_auc"] > max(t.value for t in done):
             save_fn(model, out, model_name(name, seed))  # the folder always holds the best trial so far
         print(f"trial {trial.number}: val AP {scores['val_pr_auc']:.4f} {params}", flush=True)
         return scores["val_pr_auc"]
 
-    finished = sum(t.state == optuna.trial.TrialState.COMPLETE for t in study.trials)
+    finished = sum(t.state in (state.COMPLETE, state.PRUNED) for t in study.trials)
     if finished < trials:
         study.optimize(objective, n_trials=trials - finished, timeout=timeout_min * 60, gc_after_trial=True,
                        catch=(RuntimeError,))  # a failed trial (out of memory, say) doesn't end the study
@@ -127,7 +153,8 @@ def run_study(data, val, out: Path, seed: int, trials: int, timeout_min: float, 
     best = study.best_trial
     attrs = {k: v for k, v in best.user_attrs.items() if k != "settings"}
     result = {"name": model_name(name, seed), "trial": best.number, "params": best.user_attrs["settings"], **attrs,
-              "trials": sum(t.state == optuna.trial.TrialState.COMPLETE for t in study.trials),
+              "trials": sum(t.state == state.COMPLETE for t in study.trials),
+              "pruned": sum(t.state == state.PRUNED for t in study.trials),
               "shipped_settings_val_pr_auc": study.trials[0].value}
     (out / "best.json").write_text(json.dumps(result, indent=2))
     return result

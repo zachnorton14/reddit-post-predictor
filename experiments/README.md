@@ -40,7 +40,8 @@ open PR receive the validation table, and each completed run saves predictions, 
 over learning rate, batch size, epochs, token length, weight decay and warmup. The study runs up to 20 trials on one
 L40S. Trial 0 uses the shipped settings, so the baseline is in the study. Each trial trains `dadjokes_models.finetune`
 on r/dadjokes and is scored the way the release gate scores a model: macro `pr_auc` over every subreddit, on 2024
-validation. Test is never used.
+validation. Test is never used. Each trial also reports that score after every epoch. After the first five trials, a
+median pruner stops a trial that scores below the median of earlier trials at the same epoch.
 
 The run folder (`experiments/minilm_optuna/<short commit>/study_s42/`) keeps the best trial's weights as a `minilm`
 model named `tune_minilm-22M-study_s42`, with `best.json`, `trials.csv` and `study.db`. To ship it, put that folder,
@@ -48,4 +49,4 @@ name and `type: minilm` in `candidate.yaml`.
 
 To train the chosen settings again (for a demo of the pipeline), copy `best.json` "params" into `TUNED` in
 `tune_minilm.py` and push a config with `runs: [{model: tuned, seeds: [42]}]`. One trial takes about 6–15 minutes on
-an L40S, so plan for 2–4 hours.
+an L40S, and a pruned one stops after an epoch or two, so plan for about 1.5–3 hours.
