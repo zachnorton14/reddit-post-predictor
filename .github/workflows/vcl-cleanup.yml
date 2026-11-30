@@ -1,6 +1,6 @@
 # End VCL reservations that a pipeline job reserved but couldn't end (the controller crashed or lost the runner
-# connection mid-job). Only reservations in the controller's ledger are touched (scripts/vcl_ledger.py), never
-# ones people make by hand.
+# connection mid-job). Only reservations in the shared ledger are touched (scripts/vcl_ledger.py, kept in the HF model
+# repo so a sweep on any controller sees every controller's reservations), never ones people make by hand.
 name: vcl-cleanup
 
 on:
@@ -24,6 +24,7 @@ jobs:
     env:
       VCL_TOKEN: ${{ secrets.VCL_TOKEN }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
@@ -32,5 +33,5 @@ jobs:
       - name: End leftover reservations
         run: |
           python -m venv .venv
-          .venv/bin/pip install -q -r vcl/requirements.txt
+          .venv/bin/pip install -q -r vcl/requirements.txt "huggingface_hub>=0.25"
           .venv/bin/python scripts/vcl_ledger.py sweep

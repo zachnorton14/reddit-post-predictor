@@ -7,8 +7,12 @@
 A job ends its own reservation in an `always()` step. That step can't run if the controller crashes or the runner
 loses its connection, and the reservation would then stay open until its length runs out (up to 10 hours).
 vcl-cleanup.yml runs `sweep` on the controller every 30 minutes. It ends only reservations recorded here, so
-reservations people make by hand are never touched. Entries live in ~/.vcl-pipeline/ on the controller
-($VCL_LEDGER_DIR to override). Needs $GITHUB_REPOSITORY and $GITHUB_RUN_ID (add) or $GH_TOKEN (sweep).
+reservations people make by hand are never touched. Entries are ledger/<request id>.json in the shared store
+(vcl_state.py: the Hugging Face model repo, or $VCL_LEDGER_DIR), so a sweep on any controller sees every
+controller's reservations. Needs $HF_TOKEN, plus $GITHUB_REPOSITORY and $GITHUB_RUN_ID (add) or $GH_TOKEN (sweep).
+
+`add` and `remove` only warn if the store can't be reached: the job still ends its own reservation, so a missed
+record must not fail the job.
 """
 
 import json
@@ -18,22 +22,25 @@ import sys
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from vcl_state import store  # noqa: E402
 
-def ledger_dir() -> Path:
-    return Path(os.environ.get("VCL_LEDGER_DIR", Path.home() / ".vcl-pipeline"))
+FOLDER = "ledger"
 
 
-def add(state_file=".vcl_state.json") -> Path:
+def add(state_file=".vcl_state.json") -> str:
     request_id = json.loads(Path(state_file).read_text())["request_id"]
-    entry = {"request_id": request_id, "repo": os.environ["GITHUB_REPOSITORY"], "run_id": os.environ["GITHUB_RUN_ID"]}
-    ledger_dir().mkdir(parents=True, exist_ok=True)
-    path = ledger_dir() / f"{request_id}.json"
-    path.write_text(json.dumps(entry))
-    return path
+    entry = {"request_id": request_id, "repo": os.environ["GITHUB_REPOSITORY"], "run_id": os.environ["GITHUB_RUN_ID"],
+             "runner": os.environ.get("RUNNER_NAME")}
+    return store().write(f"{FOLDER}/{request_id}.json", entry)
 
 
 def remove(request_id) -> None:
-    (ledger_dir() / f"{request_id}.json").unlink(missing_ok=True)
+    store().delete(f"{FOLDER}/{request_id}.json")
+
+
+def entries() -> dict[str, dict]:
+    return store().list(FOLDER)
 
 
 def run_finished(repo, run_id, token) -> bool:
@@ -50,8 +57,7 @@ def end_reservation(request_id) -> bool:
 def sweep(token, finished=run_finished, end=end_reservation) -> list[int]:
     """End and forget the reservations whose run has finished. Returns their request ids."""
     ended = []
-    for path in sorted(ledger_dir().glob("*.json")) if ledger_dir().exists() else []:
-        entry = json.loads(path.read_text())
+    for name, entry in entries().items():
         try:
             done = finished(entry["repo"], entry["run_id"], token)
         except Exception as e:  # try again next sweep
@@ -62,7 +68,7 @@ def sweep(token, finished=run_finished, end=end_reservation) -> list[int]:
             continue
         print(f"::warning::run {entry['run_id']} finished without ending reservation {entry['request_id']}; ending it")
         if end(entry["request_id"]):
-            path.unlink()
+            store().delete(name)
             ended.append(entry["request_id"])
     return ended
 
@@ -70,9 +76,15 @@ def sweep(token, finished=run_finished, end=end_reservation) -> list[int]:
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["add"]:
-        print(f"recorded {add()}")
+        try:
+            print(f"recorded {add()}")
+        except Exception as e:
+            print(f"::warning::couldn't record the reservation in the ledger ({e}); the cleanup sweep won't see it")
     elif argv[:1] == ["remove"] and len(argv) == 2:
-        remove(argv[1])
+        try:
+            remove(argv[1])
+        except Exception as e:
+            print(f"::warning::couldn't remove reservation {argv[1]} from the ledger ({e}); the next sweep will")
     elif argv[:1] == ["sweep"]:
         print(f"ended {len(sweep(os.environ['GH_TOKEN']))} leftover reservations")
     else:

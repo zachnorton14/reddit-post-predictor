@@ -8,7 +8,9 @@ R is `staging` (default, deploy.yml) or `production` (deploy-production.yml, pro
 rollback-drill.yml). Neither is in the vcl_ledger.py ledger: the cleanup sweep would end it once the deploy run
 finished. Each lives until its reservation ends (the profile's length_minutes) or the next deploy replaces it. Staging
 is replaced by every deploy; production is reused while it is `live` and rolled onto in place. The record is
-~/.vcl-pipeline/<role>.json ($VCL_LEDGER_DIR to override, like the ledger). `live` needs $VCL_TOKEN.
+<role>.json in the shared store (vcl_state.py: the Hugging Face model repo, or $VCL_LEDGER_DIR), so whichever
+controller runs the next deploy finds it. `runner` names the controller that reserved it. Needs $HF_TOKEN; `live`
+also needs $VCL_TOKEN.
 """
 
 import argparse
@@ -18,18 +20,20 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from vcl_state import store  # noqa: E402
+
 ROLES = ("staging", "production")
 
 
-def record_path(role: str = "staging") -> Path:
+def record_name(role: str = "staging") -> str:
     if role not in ROLES:
         raise ValueError(f"role {role!r}: expected one of {', '.join(ROLES)}")
-    return Path(os.environ.get("VCL_LEDGER_DIR", Path.home() / ".vcl-pipeline")) / f"{role}.json"
+    return f"{role}.json"
 
 
 def current(role: str = "staging") -> dict | None:
-    path = record_path(role)
-    return json.loads(path.read_text()) if path.exists() else None
+    return store().read(record_name(role))
 
 
 def vcl_status(request_id: int) -> str | None:
@@ -55,10 +59,8 @@ def record(image: str, version: str, state_file=".vcl_state.json", now=None, rol
     entry = {"request_id": state["request_id"], "ip": state.get("ip"), "user": state.get("user"),
              "port": state.get("port"), "image": image, "version": version,
              "repo": os.environ.get("GITHUB_REPOSITORY"), "run_id": os.environ.get("GITHUB_RUN_ID"),
-             "deployed_at": int(time.time() if now is None else now)}
-    path = record_path(role)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(entry, indent=2) + "\n")
+             "runner": os.environ.get("RUNNER_NAME"), "deployed_at": int(time.time() if now is None else now)}
+    store().write(record_name(role), entry)
     return entry
 
 

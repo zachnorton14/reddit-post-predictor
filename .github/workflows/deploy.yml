@@ -149,6 +149,8 @@ jobs:
       packages: read
     env:
       VCL_TOKEN: ${{ secrets.VCL_TOKEN }}
+      # The staging record and the ledger live in the HF model repo, shared by every controller (scripts/vcl_state.py).
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
       # The staging instance pulls the serve image with this token, then logs out.
       GHCR_USER: ${{ github.actor }}
       GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -165,7 +167,7 @@ jobs:
       - name: Set up tools
         run: |
           python -m venv .venv
-          .venv/bin/pip install -q -r vcl/requirements.txt ansible-core
+          .venv/bin/pip install -q -r vcl/requirements.txt ansible-core "huggingface_hub>=0.25"
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Find the current staging reservation
