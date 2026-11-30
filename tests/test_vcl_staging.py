@@ -16,6 +16,7 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setenv("VCL_LEDGER_DIR", str(tmp_path / "ledger"))
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("GITHUB_RUN_ID", "77")
+    monkeypatch.setenv("RUNNER_NAME", "csc519-141-host")
     path = tmp_path / ".vcl_state.json"
     path.write_text(json.dumps({"request_id": 555, "env": "cpu-staging", "ip": "10.0.0.5", "user": "u", "port": 22}))
     return path
@@ -33,15 +34,14 @@ def test_record_replaces_the_previous_staging(state, capsys):
     staging.record("ghcr.io/o/r/serve:model-2", "model-2", state, now=200)
     assert staging.current() == {"request_id": 556, "ip": "10.0.0.6", "user": None, "port": None,
                                  "image": "ghcr.io/o/r/serve:model-2", "version": "model-2", "repo": "o/r",
-                                 "run_id": "77", "deployed_at": 200}
+                                 "run_id": "77", "runner": "csc519-141-host", "deployed_at": 200}
     staging.main(["current"])
     assert capsys.readouterr().out == "556\n"
 
 
 def test_staging_is_not_in_the_ledger(state):
     staging.record("img", "model-1", state)
-    assert [p.name for p in staging.record_path().parent.iterdir()] == ["staging.json"]
-    assert not list(staging.record_path().parent.glob("[0-9]*.json"))  # vcl_ledger.py's entries are <id>.json
+    assert staging.store().list("ledger") == {}  # vcl_ledger.py's entries are ledger/<id>.json
 
 
 def test_bad_arguments():
@@ -57,7 +57,7 @@ def test_production_has_its_own_record(state, capsys):
     assert staging.current("production")["version"] == "model-2"
     staging.main(["current", "--role", "production"])
     assert capsys.readouterr().out == "900\n"
-    assert sorted(p.name for p in staging.record_path().parent.iterdir()) == ["production.json", "staging.json"]
+    assert staging.store().read("staging.json")["version"] == "rc-3"
 
 
 def test_live_only_when_vcl_says_ready(state):

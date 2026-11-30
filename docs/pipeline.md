@@ -40,13 +40,19 @@ A model is trained once and then only scored.
 ## Runners
 
 - **GitHub-hosted** (`ubuntu-latest`) for everything except training.
-- **One self-hosted controller** (`csc519-201-host`, labels `self-hosted, Linux, X64`). It has no GPU. In the
+- **Two self-hosted controllers** (`csc519-201-host` and `csc519-141-host`, both labelled `self-hosted, Linux, X64`;
+  GitHub gives each job to whichever is free). Neither has a GPU. In the
   `train-eval` job it reserves an L40S instance with `python -m vcl up gpu-train-large`. If no L40S is ready within
   15 minutes (VCL has 2), it falls back to an RTX 2080 Ti (`gpu-train`) and `run.json` records which (`vcl_profile`). It runs
   `infra/ansible/train.yml` against it, copies the results back, and always runs `python -m vcl down`.
   VCL lets only the IP that requested the connection reach the instance, so all of this stays in one job on
-  the controller.
-- The controller needs `git` and outbound SSH. The jobs get Python from `actions/setup-python`. The job installs `ansible-core`,
+  one controller. `python -m vcl connect <request id>` opens an instance to the controller that runs it, which is
+  how a production rollout on one controller reaches an instance the other reserved.
+- **State shared by the controllers** (`scripts/vcl_state.py`): the reservation ledger and the staging and
+  production records are JSON files under `pipeline-state/vcl/` in the HF model repo, not files on a controller.
+  So either controller can end the other's leftover reservations and replace the other's staging server. Jobs that
+  touch them get `HF_TOKEN`.
+- Each controller needs `git` and outbound SSH. The jobs get Python from `actions/setup-python`. The job installs `ansible-core`,
   `pyyaml` and `huggingface_hub` into `.venv` in its workspace.
 - The repo is public. Self-hosted jobs run only on pushes by people with write access, manual runs, schedules
   and `release-check`. `release-check` uses `pull_request_target`: GitHub runs the workflow file from `release`,
@@ -128,7 +134,7 @@ Each owner can change the interface; update the workflows with it.
 | `pipeline/serve.py` | `GET /health`, `POST /predict` `{"posts": [{"title", "body"}]}` → `{"predictions": [{"score"}]}`; serves the `model.json` types in `PREDICTORS` (`minilm`) |
 | `infra/ansible/staging.yml` | on the `vcl` inventory group: installs Docker if needed, pulls `{{ image }}` with `$GHCR_USER`/`$GHCR_TOKEN`, runs it as container `serve` on port 8000 with `--restart unless-stopped`, checks `/health` and `/predict`. Extra vars: `image`, optional `port` |
 | `scripts/release_version.py` | `next <prefix> <commit>` prints the next `<prefix>-<n>` from the git tags, or the one already at `<commit>`; `latest <prefix>` prints the highest existing one |
-| `scripts/vcl_staging.py` | `current [--role R]` prints the recorded request id; `live [--role R]` prints it only while VCL reports it `ready`; `record <image> <version> [--role R]` makes `.vcl_state.json` that role's reservation (`~/.vcl-pipeline/<role>.json`). `R` is `staging` (default) or `production` |
+| `scripts/vcl_staging.py` | `current [--role R]` prints the recorded request id; `live [--role R]` prints it only while VCL reports it `ready`; `record <image> <version> [--role R]` makes `.vcl_state.json` that role's reservation (`pipeline-state/vcl/<role>.json` in the HF model repo, via `scripts/vcl_state.py`; `$VCL_LEDGER_DIR` for a local folder). `R` is `staging` (default) or `production` |
 | `infra/ansible/production.yml` | needs passwordless sudo; on the `vcl` group: installs k3s (pinned, no traefik) if needed; pulls the images into containerd with `$GHCR_USER`/`$GHCR_TOKEN`; seeds a fresh cluster with `seed_image`; starts `scripts/probe.py run` on the instance, applies `infra/k8s/serve.yaml.j2` (or `rollout undo`), waits, checks `/health` reports `version` and `/predict` answers, else `rollout undo`; writes `probe.json` and `rollout.json` to `{{ report_dir }}` on the controller. Doesn't fail on a rollback. Extra vars: `mode` (`deploy`/`undo`), `image`, `version`, optional `seed_image`, `seed_version`, `break_model`, and `report_dir`; leave unused ones out rather than empty |
 | `infra/k8s/serve.yaml.j2` | namespace `prod`; Deployment `serve` (3 replicas, `maxUnavailable: 0`, `/health` startup/readiness/liveness probes, `preStop` sleep, `MODEL_VERSION` set to the production version, `imagePullPolicy: IfNotPresent`); NodePort Service on 8000 → 30080. Vars: `serve_image`, `serve_version`, optional `serve_break`, `replicas`, `node_port`, `progress_deadline` |
 | `scripts/probe.py` | stdlib only. `run --url --out --stop-file` sends alternating `/health` and `/predict` until the stop file appears; `report <probe.json> <rollout.json> --expect rollout\|rollback` prints the Markdown report and exits 1 on any failed request, a wrong rollback outcome or a wrong final version; `undo-target` picks the revision to undo to |
@@ -208,8 +214,8 @@ from_commit: 63fb1f1            # optional; reuse the runs stored at that commit
 write `<dir>/runs/<model>_s<seed>/best.json`, and save the weights so the config's `type` loader can score them.
 
 **Timing.** Measure a new model with one seed before listing many. A config that doesn't fit in about 9 hours
-needs splitting. The self-hosted controller runs one job at a time, so a long experiment delays other GPU jobs
-(including `release-check`) until it ends.
+needs splitting. Each self-hosted controller runs one job at a time, so with both busy (for example two long
+experiments) other GPU jobs, including `release-check`, wait until one ends.
 
 **Shipping a winner:** set `candidate.yaml` to the run's folder, `name` and `type: prototype` on a feature branch,
 merge it into `dev`, then open `dev` → `release`. `release-check` scores those saved weights and the champion on
@@ -218,9 +224,10 @@ test, with no retraining, and blocks if the candidate is worse.
 ## VCL reservations
 
 Every job ends its reservation in an `always()` step, including on failure, cancel and timeout. If the controller
-crashes mid-job, that step can't run. So jobs record each reservation in a ledger on the controller
-(`~/.vcl-pipeline/`, `scripts/vcl_ledger.py`), and `vcl-cleanup.yml` ends any recorded reservation whose workflow run
-has finished. Reservations made by hand aren't in the ledger and are never touched. `train-eval` also reserves
+crashes mid-job, that step can't run. So jobs record each reservation in a shared ledger
+(`pipeline-state/vcl/ledger/<request id>.json` in the HF model repo, `scripts/vcl_ledger.py`), and `vcl-cleanup.yml`,
+on whichever controller is free, ends any recorded reservation whose workflow run has finished. If HF can't be
+reached, `add` and `remove` only warn: the job still ends its own reservation. Reservations made by hand aren't in the ledger and are never touched. `train-eval` also reserves
 only 240 minutes and `release-check` 120, matching their timeouts.
 
 ## Staging
@@ -244,8 +251,8 @@ only 240 minutes and `release-check` 120, matching their timeouts.
 leaves no gap, and a re-run of the same commit reuses its number. The next `release-check` gates against the
 latest `rc-<n>` (see "The baseline" above), so the gate works before production exists.
 
-Staging lasts until its reservation ends; the next deploy replaces it. It is recorded in
-`~/.vcl-pipeline/staging.json`, not in the cleanup ledger, so `vcl-cleanup` leaves it alone. While the deploy job
+Staging lasts until its reservation ends; the next deploy, on either controller, replaces it. It is recorded in
+`pipeline-state/vcl/staging.json` in the HF model repo, not in the cleanup ledger, so `vcl-cleanup` leaves it alone. While the deploy job
 runs, the new reservation is in the ledger, so a crashed job doesn't leak it.
 
 **Dry run.** `gh workflow run deploy.yml --ref <branch>` tests the whole staging path from any branch, before a
@@ -254,7 +261,8 @@ pushes only `serve:dryrun-<short commit>`, stages it on a new `cpu-staging` inst
 `/predict` checks, and then ends that reservation. It publishes no `rc-<n>` and leaves the real staging alone. It
 takes the controller for about 15–20 minutes, like any VCL job.
 
-**Reaching it.** Only the controller can reach the instance. The job summary prints the IP and a tunnel command:
+**Reaching it.** Only the controller that reserved the instance can reach it (`runner` in the staging record; run
+`python -m vcl connect <request id>` to open it to the other one). The job summary prints the IP and a tunnel command:
 
 ```sh
 ssh -J <you>@<controller> -p 22 -L 8000:localhost:8000 <vcl user>@<staging ip>   # needs the VCL SSH key
@@ -291,8 +299,8 @@ There is no rollback workflow. A failed deploy doesn't need one: the previous st
 `rc-<n>` is made (see step 3 above). Roll back by hand when a deploy *passed* but `rc-<n>` turns out to be bad.
 Every earlier image is still on GHCR as `serve:rc-<n>` and `serve:sha-<commit>`.
 
-1. **Serve the previous image.** Run this on the controller, because only the controller can reach the
-   instance. You need `VCL_TOKEN`, the VCL SSH key, and a GitHub token with `read:packages` (a personal token;
+1. **Serve the previous image.** Run this on a controller: `vcl connect` opens the instance to the machine that runs
+   it. You need `VCL_TOKEN`, the VCL SSH key, and a GitHub token with `read:packages` (a personal token;
    the workflow's `GITHUB_TOKEN` isn't available outside a run).
 
    ```sh
@@ -304,7 +312,7 @@ Every earlier image is still on GHCR as `serve:rc-<n>` and `serve:sha-<commit>`.
    ```
 
    `staging.yml` replaces the `serve` container and checks `/health` and `/predict`, as in a deploy. `/health`
-   then reports the old version. `~/.vcl-pipeline/staging.json` still names `rc-<n>` as the image. Only its
+   then reports the old version. The staging record still names `rc-<n>` as the image. Only its
    `request_id` is used (by the next deploy, to end this reservation), so that's harmless. If the staging
    reservation has already ended, there is nothing serving. Reserve one first with
    `python -m vcl up cpu-staging --inventory staging.ini`, run the playbook, then
@@ -344,7 +352,8 @@ it until the reservation ends, and for a demo it is brought up ahead of time so 
      progress deadline (180 s), or a check fails, it runs `kubectl rollout undo` on its own;
    - copies `probe.json` and `rollout.json` back.
 
-   Whatever serves at the end is recorded as production (`~/.vcl-pipeline/production.json`), even after a rollback,
+   Whatever serves at the end is recorded as production (`pipeline-state/vcl/production.json` in the HF model repo),
+   even after a rollback,
    because it's a release that works. A new reservation is ended only if the playbook itself failed.
 3. `probe.py report --expect rollout` judges the run: any failed request, a rollback or a wrong final version fails
    the job, and `record` doesn't run. The report (requests, failures, availability, longest outage, latency, and
@@ -372,7 +381,8 @@ onto it, and `rollback-drill` works on it.
   broken-release drill didn't break: `probe.py undo-target`). Passes only with zero failed requests and the previous
   version answering at the end. Production then serves that release until the next deploy; nothing is re-promoted.
 
-**Reaching it.** Only the controller can reach the instance. The job summary prints the IP, the Service address and
+**Reaching it.** Only the controller that last connected to the instance can reach it (`runner` in the production
+record). The job summary prints the IP, the Service address and
 a tunnel command (`ssh -J <you>@<controller> -p <port> -L 8000:<service ip>:8000 <vcl user>@<ip>`), then
 `curl localhost:8000/health`. On the instance: `k3s kubectl -n prod get pods`, `k3s kubectl -n prod rollout history
 deployment/serve` (the change cause is the version).
