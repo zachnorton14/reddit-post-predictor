@@ -18,7 +18,8 @@ pip install -r vcl/requirements.txt
    ```
    You can also pass `--token-file path`. The token is never printed.
 3. Check that the token works with `python -m vcl test`.
-4. Find the real image names, then edit [environments.yaml](environments.yaml). The defaults are placeholders:
+4. The profiles in [environments.yaml](environments.yaml) (`gpu-train`, `gpu-train-large`, `gpu-eval`,
+   `cpu-staging`) use real image names. To add a profile, find the image's name or id:
    ```
    python -m vcl images --search 2080
    ```
