@@ -180,7 +180,7 @@ def evaluate_val(model_dir, dataset, revision, result, meta=None, per_sub=None) 
     """pipeline.evaluate --split val on model_dir. `meta` is written as model.json in a linked copy, for runs that
     have none (the run folder itself is left as the runner wrote it)."""
     with tempfile.TemporaryDirectory() as tmp:
-        if meta:
+        if meta and not (Path(model_dir) / "model.json").exists():
             for f in Path(model_dir).iterdir():
                 (Path(tmp) / f.name).symlink_to(f.resolve())
             (Path(tmp) / "model.json").write_text(json.dumps(meta))

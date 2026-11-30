@@ -189,3 +189,20 @@ def test_scoring_failure_carries_its_output(tmp_path, monkeypatch):
     monkeypatch.setattr(ex, "ROOT", tmp_path)
     with pytest.raises(RuntimeError, match="CUDA out of memory"):
         ex.evaluate_val(tmp_path, "o/d", "r", tmp_path / "val_eval.json")
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_runner_model_json_is_kept(tmp_path, monkeypatch, own):
+    """A runner that writes model.json (tune_minilm.py's minilm runs) is scored with it; others get `meta`."""
+    root, run = tmp_path / "root", tmp_path / "run"
+    (root / "pipeline").mkdir(parents=True)
+    (root / "pipeline" / "evaluate.py").write_text(
+        "import sys, shutil\nargs = sys.argv\n"
+        "shutil.copy(args[args.index('--model') + 1] + '/model.json', args[args.index('--out') + 1])\n")
+    run.mkdir()
+    (run / "model.pt").write_text("w")
+    if own:
+        (run / "model.json").write_text('{"name": "own", "type": "minilm", "max_len": 96}')
+    monkeypatch.setattr(ex, "ROOT", root)
+    seen = ex.evaluate_val(run, "o/d", "r", tmp_path / "val_eval.json", {"name": "m_s1", "type": "minilm"})
+    assert seen["name"] == ("own" if own else "m_s1")

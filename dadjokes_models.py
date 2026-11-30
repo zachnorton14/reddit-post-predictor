@@ -221,10 +221,12 @@ def fit_hgb(data, extra=None, max_iter=600, learning_rate=0.05, max_leaf_nodes=3
 
 
 def finetune(data, model_name="sentence-transformers/all-MiniLM-L6-v2", max_len=96, batch_size=128, epochs=3,
-             lr=5e-5, patience=1, folds=None, return_model=False):
+             lr=5e-5, patience=1, folds=None, return_model=False, weight_decay=0.01, warmup=0.06):
     """Fine-tune a transformer encoder with a linear head to predict the target (squared error).
 
-    Early stopping on validation Spearman. Returns predictions for train/val/test from the best epoch. With
+    Early stopping on validation Spearman. Returns predictions for train/val/test from the best epoch (an empty test
+    split, as in a validation-only load, gives empty test predictions). `warmup` is the share of steps spent warming
+    up the learning rate. With
     `folds`, the train predictions are out-of-fold (one model per fold), for stacking; that costs `folds` x time.
     With `return_model`, out["model"] holds what predict_net() needs: net, tok, mu, sd, max_len, model_name.
     """
@@ -243,9 +245,9 @@ def finetune(data, model_name="sentence-transformers/all-MiniLM-L6-v2", max_len=
     def train_one(tr_idx):
         torch.manual_seed(data.cfg.seed)
         net = regression_net(model_name).to(dev)
-        opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=0.01)
+        opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=weight_decay)
         steps = epochs * (len(tr_idx) // batch_size + 1)
-        sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.06)
+        sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=warmup)
         rng = np.random.default_rng(data.cfg.seed)
         tr_txt = [texts["train"][i] for i in tr_idx]
         tr_y = (y_all[tr_idx] - mu) / sd
@@ -284,7 +286,7 @@ def finetune(data, model_name="sentence-transformers/all-MiniLM-L6-v2", max_len=
             print(f" fold {f + 1}/{folds}")
             oof[te] = predict(train_one(tr), [texts["train"][i] for i in te])
     net = train_one(np.arange(n))
-    out = {"val": predict(net, texts["val"]), "test": predict(net, texts["test"])}
+    out = {"val": predict(net, texts["val"]), "test": predict(net, texts["test"]) if texts["test"] else np.array([])}
     out["train"] = oof if folds else predict(net, texts["train"])
     out["seconds"] = time.time() - t0
     if return_model:

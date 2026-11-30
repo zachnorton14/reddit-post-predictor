@@ -33,3 +33,19 @@ Plan for roughly 5–8 hours on one L40S. The previous five large joint runs too
 The two-pass runtime is an estimate. A push with this new config starts the workflow. The Actions summary and
 open PR receive the validation table, and each completed run saves predictions, post IDs and weights under
 `experiments/deberta_setup_punchline/<short commit>/` in the models repo.
+
+## MiniLM Optuna study
+
+`minilm_optuna.yaml` tunes the shipped MiniLM's fine-tuning settings with Optuna (`tune_minilm.py`). It searches
+over learning rate, batch size, epochs, token length, weight decay and warmup. The study runs up to 20 trials on one
+L40S. Trial 0 uses the shipped settings, so the baseline is in the study. Each trial trains `dadjokes_models.finetune`
+on r/dadjokes and is scored the way the release gate scores a model: macro `pr_auc` over every subreddit, on 2024
+validation. Test is never used.
+
+The run folder (`experiments/minilm_optuna/<short commit>/study_s42/`) keeps the best trial's weights as a `minilm`
+model named `tune_minilm-22M-study_s42`, with `best.json`, `trials.csv` and `study.db`. To ship it, put that folder,
+name and `type: minilm` in `candidate.yaml`.
+
+To train the chosen settings again (for a demo of the pipeline), copy `best.json` "params" into `TUNED` in
+`tune_minilm.py` and push a config with `runs: [{model: tuned, seeds: [42]}]`. One trial takes about 6–15 minutes on
+an L40S, so plan for 2–4 hours.
