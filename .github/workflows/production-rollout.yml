@@ -64,6 +64,8 @@ jobs:
       final_image: ${{ steps.final.outputs.image }}
     env:
       VCL_TOKEN: ${{ secrets.VCL_TOKEN }}
+      # The production record and the ledger live in the HF model repo, shared by every controller (scripts/vcl_state.py).
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
       # k3s pulls the images into containerd with this token during the job; the cluster never stores it.
       GHCR_USER: ${{ github.actor }}
       GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -83,7 +85,7 @@ jobs:
       - name: Set up tools
         run: |
           python -m venv .venv
-          .venv/bin/pip install -q -r vcl/requirements.txt ansible-core
+          .venv/bin/pip install -q -r vcl/requirements.txt ansible-core "huggingface_hub>=0.25"
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Find the live production instance, or reserve one
