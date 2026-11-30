@@ -66,6 +66,7 @@ Nothing on the GPU. A model is trained once, in an experiment, and only scored a
 3. **Release** (`dev` → `release` PR): `release-check` scores those saved weights and the model on staging (the
    latest `rc-<n>`, else the production champion) with `pipeline/evaluate.py` on the same pinned test data. It
    fails if `pr_auc` or `top10_hit_rate` drops more than 0.01 below that baseline's. It runs again on every push to `dev` while that PR is open, about 15–30 minutes each.
+   If `candidate.yaml` still names the staged model, the check scores nothing and passes in a minute or two.
 4. **Staging** (merge into `release`): serves exactly the revision that was scored on a VCL CPU instance and
    publishes the pre-release `rc-<n>`. It doesn't make the model the champion.
 5. **Production** (merge `release` into `main`): `deploy-production` rolls the staged image out to k3s on a VCL

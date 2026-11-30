@@ -47,6 +47,7 @@ Examples: `run_pooling-435M-deberta_large_attn4`, `dadjokes_models-22M-minilm_l6
    CI must pass. Merging trains nothing.
 3. Open a PR from `dev` into `release`. `release-check` downloads the folder at a pinned revision, scores it and the
    model on staging (the latest `rc-<n>`, else the champion) on the same test data, and fails if `pr_auc` or `top10_hit_rate` drops more than 0.01.
+   A release that keeps the staged model (same name, type and weights) isn't scored again: it reuses that check's scores.
 4. Merge. `deploy` downloads the same revision, serves it on the VCL staging instance, and publishes the GitHub
    pre-release `rc-<n>` with `release.json`. It does not make the model the champion.
 5. Open a PR from `release` into `main` and merge. `deploy-production` rolls the staged image out to Kubernetes (k3s on

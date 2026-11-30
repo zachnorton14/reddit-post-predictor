@@ -10,7 +10,8 @@ A model is trained once and then only scored.
    Merging uses no GPU and trains nothing.
 4. **Pull request `dev` → `release`:** `release-check` downloads the `candidate.yaml` folder at a pinned Hugging Face
    revision and scores it and the model on staging (the latest `rc-<n>`) on the same test data. It blocks the merge
-   if the candidate is worse. Nothing is trained.
+   if the candidate is worse. Nothing is trained. If `candidate.yaml` names the model already on staging (same name,
+   type and weights), nothing is scored either: the check copies that release's test scores in a minute or two.
 5. **Push to `release`** (the merge): `deploy` serves exactly the revision the check scored on the VCL staging
    instance and publishes the pre-release `rc-<n>` (see "Staging"). It does not make the model the champion.
 6. **Push to `main`** (the `release` → `main` merge): `deploy-production` rolls the staged image out to the k3s
@@ -26,7 +27,7 @@ A model is trained once and then only scored.
 | `ci.yml` | pull request into `dev`; manual | GitHub-hosted | Ruff, pytest. Required on `dev`. |
 | `data-validation.yml` | pull request into `dev` that changes dataset code; Hugging Face webhook relay; manual | GitHub-hosted | validates the dataset |
 | `train-eval.yml` | manual only (`smoke: true` only checks VCL access) | hosted + self-hosted controller | retrains `pipeline/train.py`'s model on a VCL GPU, scores it and the champion, uploads it to `models/<name>/`, gates (advisory) |
-| `release-check.yml` | pull request from `dev` into `release` (`pull_request_target`) | hosted + self-hosted controller | scores the `candidate.yaml` model and the baseline (the latest `rc-<n>`, else the champion) on test on a VCL GPU, no training; uploads `release-<head sha>` on a pass. Job `trained-candidate` is required on `release`. |
+| `release-check.yml` | pull request from `dev` into `release` (`pull_request_target`) | hosted + self-hosted controller | scores the `candidate.yaml` model and the baseline (the latest `rc-<n>`, else the champion) on test on a VCL GPU, no training; uploads `release-<head sha>` on a pass. When the candidate is the staged model (same name, type and weight bytes), it scores nothing and reuses that release's scores on a hosted runner. Job `trained-candidate` is required on `release`. |
 | `train-eval-modal.yml` | manual only | GitHub-hosted | fallback: trains and evaluates on a Modal GPU, gates (see "Modal fallback") |
 | `experiment.yml` | push to a feature branch that changes `experiments/*.yaml`; manual (`-f config=...`) | hosted + self-hosted controller | runs every listed research run on a VCL L40S, validation only; stores each on HF; posts a table on the PR (see "Experiments"). Advisory, never blocks. |
 | `vcl-cleanup.yml` | every 30 minutes; manual | self-hosted controller | ends reservations that a pipeline job recorded but couldn't end (`scripts/vcl_ledger.py`) |
@@ -136,6 +137,13 @@ Each owner can change the interface; update the workflows with it.
 staging: it downloads `release.json` from that GitHub pre-release and passes its HF `path`, `revision`, `name` and
 `type` to `gate.yml`. Each release is therefore gated against the one before it. With no `rc-<n>` yet it falls back
 to the production champion (`champion.json`), and with neither it passes. `release.json` records which (`baseline`).
+
+**Same model, no scoring.** Most releases change code, not the model. `plan` runs `hf_models.py same-model`: if the
+candidate has the staged release's name and type and its weight files have the same git blob ids, `image` is skipped
+and `trained-candidate` runs on a hosted runner with no VCL reservation. It writes `release.json` for the new commit
+with `hf_models.py reuse-release`: the staged folder and revision, its test scores as both `metrics` and
+`champion_metrics`, and `reused_from` naming the release whose check scored them. A retrain into the same folder
+has new blob ids, so it is scored.
 
 The gate (`scripts/compare_metrics.py`) compares the candidate with the baseline, both scored in the same run
 by the same `evaluate.py` on the same test data. It fails if the two `rows` hashes differ (different posts). It fails if the macro `pr_auc` or `top10_hit_rate` drops more than 0.01. It warns (does not fail) when one

@@ -149,3 +149,36 @@ def test_path_command(tmp_path, capsys):
     assert capsys.readouterr().out.strip() == "models/deberta-184M"
     f.write_text(json.dumps({"type": "deberta"}))
     assert hf_models.main(["path", str(f)]) == 1
+
+
+def test_same_model_compares_name_type_and_weight_bytes():
+    api = FakeApi()
+    p, copy = RELEASE["path"], "models/run_pooling-435M-x/model"
+    api.trees["r2"] = {f"{copy}/head.pt": "h", f"{copy}/encoder/model.safetensors": "e"}   # same bytes, other folder
+    api.trees["r3"] = {f"{p}/head.pt": "retrained", f"{p}/encoder/model.safetensors": "e"}  # retrained in place
+    api.trees["r4"] = dict(api.trees["r0"], **{f"{p}/release.json": "x", f"{p}/model.json": "y"})  # promote's records
+    cand = {k: RELEASE[k] for k in ("path", "name", "type")}
+    assert hf_models.same_model(api, {**cand, "revision": "r0"}, RELEASE)
+    assert hf_models.same_model(api, {**cand, "path": copy, "revision": "r2"}, RELEASE)
+    assert hf_models.same_model(api, {**cand, "revision": "r4"}, RELEASE)
+    assert not hf_models.same_model(api, {**cand, "revision": "r3"}, RELEASE)
+    assert not hf_models.same_model(api, {**cand, "revision": "r0", "name": "run_pooling-435M-y"}, RELEASE)
+    assert not hf_models.same_model(api, {**cand, "revision": "r0", "type": "minilm"}, RELEASE)
+    api.trees["r5"] = {}
+    assert not hf_models.same_model(api, {**cand, "revision": "r5"}, {**RELEASE, "revision": "r5"})  # no weights
+
+
+def test_reuse_release_ships_the_scored_weights_with_their_scores(tmp_path, capsys):
+    staged = {**RELEASE, "pr": 42, "dataset_revision": "d0", "image": "train:old", "gate_run": 7,
+              "metrics": {"pr_auc": 0.15}, "baseline": None, "champion_metrics": None,
+              "serve_image": "serve:sha-abc", "rc": "rc-1", "release_commit": "abc"}
+    out = hf_models.reuse_release(staged, "head1", 47, "train:new", 9, "rc-1")
+    assert {k: out[k] for k in ("path", "revision", "name", "type", "dataset_revision", "metrics")} == \
+        {k: staged[k] for k in ("path", "revision", "name", "type", "dataset_revision", "metrics")}
+    assert (out["commit"], out["pr"], out["image"], out["gate_run"], out["baseline"]) == ("head1", 47, "train:new", 9, "rc-1")
+    assert out["champion_metrics"] == staged["metrics"]
+    assert out["reused_from"] == {"version": "rc-1", "gate_run": 7, "commit": "abc1234def"}
+    assert not {"serve_image", "rc", "release_commit"} & set(out)
+    (tmp_path / "r.json").write_text(json.dumps(staged))
+    assert hf_models.main(["reuse-release", str(tmp_path / "r.json"), "head1", "47", "train:new", "9", "rc-1"]) == 0
+    assert json.loads(capsys.readouterr().out) == out
