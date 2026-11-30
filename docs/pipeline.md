@@ -13,7 +13,7 @@ A model is trained once and then only scored.
    if the candidate is worse. Nothing is trained.
 5. **Push to `release`** (the merge): `deploy` serves exactly the revision the check scored on the VCL staging
    instance and publishes the pre-release `rc-<n>` (see "Staging"). It does not make the model the champion.
-6. **Push to `main`** (planned, issue #22): deploy the staged image to production on Kubernetes, publish
+6. **Push to `main`** (planned, issue #38): deploy the staged image to production on Kubernetes, publish
    `model-<n>` and promote it on Hugging Face as the champion. The cluster isn't chosen and nothing is built yet.
 
 `train-eval` (retrain `pipeline/train.py`'s model) is now manual only. How to name, change and ship a model:
@@ -50,6 +50,22 @@ A model is trained once and then only scored.
   merged into `release`. The first time, `release` doesn't have it yet: the repo owner merges that first
   `dev` → `release` pull request without the check (or adds the file to `release` first).
 
+## Training image
+
+`train-eval`, `release-check` and `experiment` each start with an `image` job that tags the training image
+`ghcr.io/<repo>/train:<hash>`. The hash covers the files that define the image: `docker/train.Dockerfile`,
+`requirements.txt`, the root `*.py` files, `pipeline/**` and `scripts/**`. If that tag is already on GHCR, the
+job skips the build and the GPU job pulls the existing image. So the image is rebuilt only when one of those files
+changes, and all three workflows share one image per code version.
+
+- The Dockerfile copies the whole repo (minus `.dockerignore`), but code in the container only reads hashed files.
+  Experiment configs are mounted from the controller at run time (`infra/ansible/experiment.yml`), not read from
+  the image, so a config change doesn't need a rebuild.
+- If you make container code read a file outside those paths, add the path to the `hashFiles(...)` list in all
+  three workflows. Otherwise a change to that file reuses an old image.
+- `requirements.txt` sets minimum versions only. A rebuild can pick up newer libraries even when only code changed.
+- `train-eval-modal` doesn't use GHCR. Modal builds `docker/train.Dockerfile` itself and adds the repo at `/repo`.
+
 ## Secrets
 
 Stored in GitHub, never in the repo. Locally, `HF_TOKEN` goes in `.env` (ignored by git).
@@ -57,7 +73,7 @@ Stored in GitHub, never in the repo. Locally, `HF_TOKEN` goes in `.env` (ignored
 | Secret | Where | Used by | Notes |
 |---|---|---|---|
 | `GITHUB_TOKEN` | automatic | all | GHCR push and pull, releases, artifact download. Nothing to set. |
-| `HF_TOKEN` | repository | data validation, train-eval, train-eval-modal, deploy | Hugging Face read/write token: reads the dataset, writes `zachnorton03/reddit-post-predictor-models`. Must be a repository secret (not an environment secret): the jobs that use it run in other environments or none. |
+| `HF_TOKEN` | repository | train-eval, train-eval-modal, release-check, experiment, deploy | Hugging Face read/write token: reads the dataset, writes `zachnorton03/reddit-post-predictor-models`. Must be a repository secret (not an environment secret): the jobs that use it run in other environments or none. |
 | `VCL_TOKEN` | environment `vcl` | train-eval, release-check, experiment, deploy | VCL API token (vcl.ncsu.edu → Manage → User Preferences → Manage Tokens) |
 | `VCL_SSH_KEY` | environment `vcl` | train-eval, release-check, experiment, deploy | private key Ansible uses to reach the GPU instance |
 | `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | environment `modal` | train-eval-modal | Modal API token (`modal token new`). Only needed if the fallback is used. |
@@ -84,22 +100,22 @@ Branch protection: on `dev` require `lint-test` (CI); on `release` require `trai
 
 ## Contracts the workflows rely on
 
-Files marked *(exists)* are in the repo; the rest do not exist yet. Each owner can change the interface; update the workflow with it.
+Each owner can change the interface; update the workflows with it.
 
 | File | Contract |
 |---|---|
-| `vcl/` (PR #5) | `python -m vcl up gpu-train --inventory <file>` and `python -m vcl down`, reading `$VCL_TOKEN` |
-| `infra/ansible/train.yml` *(exists)* | needs passwordless sudo for the VCL user; on the `vcl` inventory group: installs Docker and the NVIDIA container toolkit if needed; logs in to GHCR with `$GHCR_USER`/`$GHCR_TOKEN` (`lookup('env', ...)`); runs `pipeline.train`, then `pipeline.evaluate` on the candidate and (if `champion_dir` is set) on the champion, in `{{ image }}` with `$HF_TOKEN`; copies `model/`, `metrics.json` and `champion_metrics.json` to `{{ artifacts_dir }}` on the controller. Extra vars: `image`, `dataset`, `revision`, `artifacts_dir`, optional `champion_dir`. |
+| `vcl/` | `python -m vcl up <profile> --inventory <file>` (profiles in `vcl/environments.yaml`), `python -m vcl down [<request id>]`, reading `$VCL_TOKEN` |
+| `infra/ansible/train.yml` | needs passwordless sudo for the VCL user; on the `vcl` inventory group: installs Docker and the NVIDIA container toolkit if needed; logs in to GHCR with `$GHCR_USER`/`$GHCR_TOKEN` (`lookup('env', ...)`); runs `pipeline.train`, then `pipeline.evaluate` on the candidate and (if `champion_dir` is set) on the champion, in `{{ image }}` with `$HF_TOKEN`; copies `model/`, `metrics.json` and `champion_metrics.json` to `{{ artifacts_dir }}` on the controller. Extra vars: `image`, `dataset`, `revision`, `artifacts_dir`, optional `champion_dir`. |
 | `docker/train.Dockerfile` | CUDA training environment with the repo code |
 | `pipeline/train.py` | `--dataset <repo> --revision <sha> --out <dir>`; writes the model to `<dir>` with `<dir>/model.json`: `name` (the hand-set `MODEL_NAME`, format in the model-release skill), `type`, and anything the loader needs |
 | `pipeline/evaluate.py` | `--model <dir> --dataset <repo> --revision <sha> --out <file>`; loads any past model by its `model.json` `type` (`minilm`, `prototype`); scores every subreddit's test split (`--split val` for validation, up to 40,000 posts each) and writes JSON with the macro averages `pr_auc`, `top10_hit_rate` and `spearman` (each subreddit with 1,000+ posts counts once), `by_subreddit`, and `rows` (hash of the scored post ids). Set `EVAL_CACHE` to share the labeled splits between containers |
-| `candidate.yaml` *(exists)* | `path` (HF folder with the weights), `name`, `type`. Checked by `scripts/hf_models.py candidate` |
-| `infra/ansible/gate.yml` *(exists)* | on the instance: downloads the candidate (`hf_models.py fetch`) and the champion, runs `pipeline.evaluate` on both, copies `metrics.json` and `champion_metrics.json` to `{{ results_dir }}`. Extra vars: `image`, `dataset`, `revision`, `candidate_path`, `candidate_revision`, `candidate_name`, `candidate_type`, `results_dir`, and optional `baseline_path`, `baseline_revision`, `baseline_name`, `baseline_type` (downloaded instead of the champion; scored into `champion_metrics.json` either way) |
-| `docker/serve.Dockerfile` *(exists)* | CPU inference image; `COPY model/` from the build context (the scored weights, with `model.json`) to `/model`; build arg `MODEL_VERSION`; loads and scores one post at build (`python -m pipeline.serve --check /model`); serves on port 8000 |
-| `pipeline/serve.py` *(exists)* | `GET /health`, `POST /predict` `{"posts": [{"title", "body"}]}` → `{"predictions": [{"score"}]}`; serves the `model.json` types in `PREDICTORS` (`minilm`) |
-| `infra/ansible/staging.yml` *(exists)* | on the `vcl` inventory group: installs Docker if needed, pulls `{{ image }}` with `$GHCR_USER`/`$GHCR_TOKEN`, runs it as container `serve` on port 8000 with `--restart unless-stopped`, checks `/health` and `/predict`. Extra vars: `image`, optional `port` |
-| `scripts/release_version.py` *(exists)* | `next <prefix> <commit>` prints the next `<prefix>-<n>` from the git tags, or the one already at `<commit>`; `latest <prefix>` prints the highest existing one |
-| `scripts/vcl_staging.py` *(exists)* | `current` prints the live staging request id; `record <image> <version>` makes `.vcl_state.json` the staging reservation (`~/.vcl-pipeline/staging.json`) |
+| `candidate.yaml` | `path` (HF folder with the weights), `name`, `type`. Checked by `scripts/hf_models.py candidate` |
+| `infra/ansible/gate.yml` | on the instance: downloads the candidate (`hf_models.py fetch`) and the champion, runs `pipeline.evaluate` on both, copies `metrics.json` and `champion_metrics.json` to `{{ results_dir }}`. Extra vars: `image`, `dataset`, `revision`, `candidate_path`, `candidate_revision`, `candidate_name`, `candidate_type`, `results_dir`, and optional `baseline_path`, `baseline_revision`, `baseline_name`, `baseline_type` (downloaded instead of the champion; scored into `champion_metrics.json` either way) |
+| `docker/serve.Dockerfile` | CPU inference image; `COPY model/` from the build context (the scored weights, with `model.json`) to `/model`; build arg `MODEL_VERSION`; loads and scores one post at build (`python -m pipeline.serve --check /model`); serves on port 8000 |
+| `pipeline/serve.py` | `GET /health`, `POST /predict` `{"posts": [{"title", "body"}]}` → `{"predictions": [{"score"}]}`; serves the `model.json` types in `PREDICTORS` (`minilm`) |
+| `infra/ansible/staging.yml` | on the `vcl` inventory group: installs Docker if needed, pulls `{{ image }}` with `$GHCR_USER`/`$GHCR_TOKEN`, runs it as container `serve` on port 8000 with `--restart unless-stopped`, checks `/health` and `/predict`. Extra vars: `image`, optional `port` |
+| `scripts/release_version.py` | `next <prefix> <commit>` prints the next `<prefix>-<n>` from the git tags, or the one already at `<commit>`; `latest <prefix>` prints the highest existing one |
+| `scripts/vcl_staging.py` | `current` prints the live staging request id; `record <image> <version>` makes `.vcl_state.json` the staging reservation (`~/.vcl-pipeline/staging.json`) |
 
 **The baseline.** `release-check` compares the candidate with the latest release candidate `rc-<n>`, the model on
 staging: it downloads `release.json` from that GitHub pre-release and passes its HF `path`, `revision`, `name` and
@@ -221,6 +237,41 @@ history) that a request doesn't carry, so `pipeline/serve.py` refuses them at st
 
 Locally: `python scripts/hf_models.py fetch <path> <revision> model --name <name> --type <type>`, then
 `docker build -f docker/serve.Dockerfile -t serve . && docker run -p 8000:8000 serve`.
+
+### Rolling back staging
+
+There is no rollback workflow. A failed deploy doesn't need one: the previous staging keeps serving and no
+`rc-<n>` is made (see step 3 above). Roll back by hand when a deploy *passed* but `rc-<n>` turns out to be bad.
+Every earlier image is still on GHCR as `serve:rc-<n>` and `serve:sha-<commit>`.
+
+1. **Serve the previous image.** Run this on the controller, because only the controller can reach the
+   instance. You need `VCL_TOKEN`, the VCL SSH key, and a GitHub token with `read:packages` (a personal token;
+   the workflow's `GITHUB_TOKEN` isn't available outside a run).
+
+   ```sh
+   # in a checkout of release, with vcl/requirements.txt and ansible-core installed
+   python -m vcl connect "$(python scripts/vcl_staging.py current)" --inventory staging.ini
+   GHCR_USER=<github user> GHCR_TOKEN=<token> ANSIBLE_HOST_KEY_CHECKING=False \
+     ansible-playbook -i staging.ini --private-key ~/.ssh/id_vcl infra/ansible/staging.yml \
+     -e image=ghcr.io/zachnorton14/reddit-post-predictor/serve:rc-<n-1>
+   ```
+
+   `staging.yml` replaces the `serve` container and checks `/health` and `/predict`, as in a deploy. `/health`
+   then reports the old version. `~/.vcl-pipeline/staging.json` still names `rc-<n>` as the image. Only its
+   `request_id` is used (by the next deploy, to end this reservation), so that's harmless. If the staging
+   reservation has already ended, there is nothing serving. Reserve one first with
+   `python -m vcl up cpu-staging --inventory staging.ini`, run the playbook, then
+   `python scripts/vcl_staging.py record <image> rc-<n-1>` so the next deploy replaces it.
+2. **Fix the gate baseline, if the model was the problem.** `release-check` gates against the highest `rc-*` tag,
+   so the next release is still compared with the bad `rc-<n>`. To compare with `rc-<n-1>` again, delete that
+   pre-release and its tag (ask the repo owner first): `gh release delete rc-<n> --cleanup-tag --yes`. The next
+   deploy then reuses the number `rc-<n>`. Skip this step if only the server was broken and the model's metrics
+   are fine.
+3. **Fix forward.** On a feature branch, revert the change: usually `candidate.yaml`, or the serving code. Merge it
+   into `dev` and release it through `dev` → `release` as usual. There's no need to revert `release` itself,
+   because the next deploy replaces staging.
+
+Production rollback is part of the production deploy (issue #38).
 
 ## Modal fallback
 
