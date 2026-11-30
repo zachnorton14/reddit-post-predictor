@@ -255,9 +255,24 @@ curl -X POST localhost:8000/predict -H 'Content-Type: application/json'   -d '{"
 ```
 
 `score` is the predicted engagement, `log1p(score) + log1p(num_comments)`. Rank posts by it; it is not a
-probability. The server builds the text as training did (body cut at EDIT markers, then to 1,000 characters).
-Only the `minilm` type can be served: `prototype` runs also read posting-time metadata (such as the author's
-history) that a request doesn't carry, so `pipeline/serve.py` refuses them at start and the image build fails.
+probability. The server builds the text as training did (body cut at EDIT markers).
+
+Servable types are `minilm` and `prototype` (`PREDICTORS` in `pipeline/serve.py`). `d1` and `glide` can be scored
+by `evaluate.py` but not served: the server refuses them at start, and the image build fails.
+
+- **`minilm`** reads only the title and the body, cut to 1,000 characters.
+- **`prototype`** runs (the experiment models, such as DeBERTa) also read posting-time metadata. The server
+  computes the post's own features (lengths, `?`, digits, all caps, URL) from the title and body exactly as the
+  dataset code does. Checked on all 29,760 dadjokes validation posts: every feature matched. A request may add the
+  posting context to each post:
+
+  ```json
+  {"title": "...", "body": "...", "created_utc": 1720267200, "posts_prev_hour": 3, "posts_prev_day": 40,
+   "author_prev_posts": 12, "has_author_flair": false, "is_repost": false}
+  ```
+
+  `created_utc` defaults to now and sets the local hour, weekday and month (US Eastern). Any other field left out
+  takes its training mean, so it doesn't move the score either way. `/health` lists the fields as `context`.
 
 Locally: `python scripts/hf_models.py fetch <path> <revision> model --name <name> --type <type>`, then
 `docker build -f docker/serve.Dockerfile -t serve . && docker run -p 8000:8000 serve`.

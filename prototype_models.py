@@ -476,7 +476,9 @@ def neutral_context(frame, context):
     return frame.assign(**{c: frame[c].dtype.type(v) for c, v in context.items()})
 
 
-def predict_checkpoint(path, frame, device=None, legacy=False):
+def load_checkpoint(path, device=None, legacy=False):
+    """Load a saved run once: (net, tokenizer, preprocessing). `infer(net, tokenizer, frame, prep, device)` scores
+    with it. pipeline/serve.py keeps the result for the server's lifetime."""
     path = Path(path)
     if legacy:
         old = json.loads((path / "complete.json").read_text())["spec"]
@@ -495,7 +497,12 @@ def predict_checkpoint(path, frame, device=None, legacy=False):
         if set(extra) != expected:
             raise ValueError(f"extra.pt has {sorted(extra)}, the network needs {sorted(expected)}")
         net.load_state_dict(extra, strict=False)
-    prep = dict(np.load(path / "preprocessing.npz"))
+    return net, tokenizer, dict(np.load(path / "preprocessing.npz"))
+
+
+def predict_checkpoint(path, frame, device=None, legacy=False):
+    device = device or default_device()
+    net, tokenizer, prep = load_checkpoint(path, device, legacy)
     result = infer(net, tokenizer, frame, prep, device)
     del net
     gc.collect()
