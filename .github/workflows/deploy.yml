@@ -79,7 +79,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          head=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" --jq '.[0].head.sha // empty')
+          # The PR this commit merged. Not just the first PR listed: once release -> main is open, its head is this
+          # same commit, and GitHub may list that PR first.
+          head=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" \
+            --jq '[.[] | select(.merge_commit_sha == "${{ github.sha }}")][0].head.sha // empty')
           [ -n "$head" ] || { echo "::error::${{ github.sha }} did not come from a pull request"; exit 1; }
           id=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=release-$head" \
             --jq '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')

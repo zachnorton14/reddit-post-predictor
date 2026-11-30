@@ -45,7 +45,8 @@
       ansible.builtin.assert:
         that:
           - mode in ['deploy', 'undo']
-          - mode == 'undo' or (break_model | bool) or (image and version)
+          # Every conditional must be a real boolean: ansible-core 2.19+ fails on a string such as `image and version`
+          - mode == 'undo' or (break_model | bool) or (image | length > 0 and version | length > 0)
           - report_dir is defined
         fail_msg: "Pass mode=deploy with image and version (optional with break_model), or mode=undo; and report_dir."
 
@@ -294,7 +295,7 @@
                              else '') }}
 
         - name: Roll back automatically
-          when: fail_reason
+          when: fail_reason | length > 0
           block:
             - name: Show why
               ansible.builtin.debug:
@@ -334,7 +335,7 @@
           ansible.builtin.async_status:
             jid: "{{ probe_job.ansible_job_id }}"
           register: probe_done
-          until: probe_done.finished
+          until: probe_done is finished
           retries: 30
           delay: 2
 
