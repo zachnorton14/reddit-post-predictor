@@ -13,8 +13,10 @@ A model is trained once and then only scored.
    if the candidate is worse. Nothing is trained.
 5. **Push to `release`** (the merge): `deploy` serves exactly the revision the check scored on the VCL staging
    instance and publishes the pre-release `rc-<n>` (see "Staging"). It does not make the model the champion.
-6. **Push to `main`** (planned, issue #38): deploy the staged image to production on Kubernetes, publish
-   `model-<n>` and promote it on Hugging Face as the champion. The cluster isn't chosen and nothing is built yet.
+6. **Push to `main`** (the `release` → `main` merge): `deploy-production` rolls the staged image out to the k3s
+   cluster on the production VCL instance under nonstop traffic, rolls back on its own if anything fails, and only
+   after a rollout with zero failed requests tags the image `model-<n>`, promotes it on Hugging Face as the champion
+   and publishes `model-<n>` (see "Production").
 
 `train-eval` (retrain `pipeline/train.py`'s model) is now manual only. How to name, change and ship a model:
 `.claude/skills/model-release/SKILL.md`.
@@ -77,9 +79,9 @@ Stored in GitHub, never in the repo. Locally, `HF_TOKEN` goes in `.env` (ignored
 | Secret | Where | Used by | Notes |
 |---|---|---|---|
 | `GITHUB_TOKEN` | automatic | all | GHCR push and pull, releases, artifact download. Nothing to set. |
-| `HF_TOKEN` | repository | train-eval, train-eval-modal, release-check, experiment, deploy | Hugging Face read/write token: reads the dataset, writes `zachnorton03/reddit-post-predictor-models`. Must be a repository secret (not an environment secret): the jobs that use it run in other environments or none. |
-| `VCL_TOKEN` | environment `vcl` | train-eval, release-check, experiment, deploy | VCL API token (vcl.ncsu.edu → Manage → User Preferences → Manage Tokens) |
-| `VCL_SSH_KEY` | environment `vcl` | train-eval, release-check, experiment, deploy | private key Ansible uses to reach the GPU instance |
+| `HF_TOKEN` | repository | data validation, train-eval, train-eval-modal, release-check, experiment, deploy | Hugging Face read/write token: reads the dataset, writes `zachnorton03/reddit-post-predictor-models`. Must be a repository secret (not an environment secret): the jobs that use it run in other environments or none. |
+| `VCL_TOKEN` | environments `vcl` and `production` | train-eval, release-check, experiment, deploy; production-rollout | VCL API token (vcl.ncsu.edu → Manage → User Preferences → Manage Tokens) |
+| `VCL_SSH_KEY` | environments `vcl` and `production` | train-eval, release-check, experiment, deploy; production-rollout | private key Ansible uses to reach the VCL instance |
 | `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | environment `modal` | train-eval-modal | Modal API token (`modal token new`). Only needed if the fallback is used. |
 
 Environments: `vcl` (no reviewers, so runs are not blocked) and `production` (deployment branch: `main` only;
@@ -118,14 +120,17 @@ Each owner can change the interface; update the workflows with it.
 | `infra/ansible/train.yml` | needs passwordless sudo for the VCL user; on the `vcl` inventory group: installs Docker and the NVIDIA container toolkit if needed; logs in to GHCR with `$GHCR_USER`/`$GHCR_TOKEN` (`lookup('env', ...)`); runs `pipeline.train`, then `pipeline.evaluate` on the candidate and (if `champion_dir` is set) on the champion, in `{{ image }}` with `$HF_TOKEN`; copies `model/`, `metrics.json` and `champion_metrics.json` to `{{ artifacts_dir }}` on the controller. Extra vars: `image`, `dataset`, `revision`, `artifacts_dir`, optional `champion_dir`. |
 | `docker/train.Dockerfile` | CUDA training environment with the repo code |
 | `pipeline/train.py` | `--dataset <repo> --revision <sha> --out <dir>`; writes the model to `<dir>` with `<dir>/model.json`: `name` (the hand-set `MODEL_NAME`, format in the model-release skill), `type`, and anything the loader needs |
-| `pipeline/evaluate.py` | `--model <dir> --dataset <repo> --revision <sha> --out <file>`; loads any past model by its `model.json` `type` (`minilm`, `prototype`); scores every subreddit's test split (`--split val` for validation, up to 40,000 posts each) and writes JSON with the macro averages `pr_auc`, `top10_hit_rate` and `spearman` (each subreddit with 1,000+ posts counts once), `by_subreddit`, and `rows` (hash of the scored post ids). Set `EVAL_CACHE` to share the labeled splits between containers |
+| `pipeline/evaluate.py` | `--model <dir> --dataset <repo> --revision <sha> --out <file>`; loads any past model by its `model.json` `type` (`minilm`, `prototype`, `d1`, `glide`); scores every subreddit's test split (`--split val` for validation, up to 40,000 posts each; `--per-sub N` scores fewer) and writes JSON with the macro averages `pr_auc`, `top10_hit_rate` and `spearman` (each subreddit with 1,000+ posts counts once), `by_subreddit`, and `rows` (hash of the scored post ids). Set `EVAL_CACHE` to share the labeled splits between containers |
 | `candidate.yaml` | `path` (HF folder with the weights), `name`, `type`. Checked by `scripts/hf_models.py candidate` |
 | `infra/ansible/gate.yml` | on the instance: downloads the candidate (`hf_models.py fetch`) and the champion, runs `pipeline.evaluate` on both, copies `metrics.json` and `champion_metrics.json` to `{{ results_dir }}`. Extra vars: `image`, `dataset`, `revision`, `candidate_path`, `candidate_revision`, `candidate_name`, `candidate_type`, `results_dir`, and optional `baseline_path`, `baseline_revision`, `baseline_name`, `baseline_type` (downloaded instead of the champion; scored into `champion_metrics.json` either way) |
 | `docker/serve.Dockerfile` | CPU inference image; `COPY model/` from the build context (the scored weights, with `model.json`) to `/model`; build arg `MODEL_VERSION`; loads and scores one post at build (`python -m pipeline.serve --check /model`); serves on port 8000 |
 | `pipeline/serve.py` | `GET /health`, `POST /predict` `{"posts": [{"title", "body"}]}` → `{"predictions": [{"score"}]}`; serves the `model.json` types in `PREDICTORS` (`minilm`) |
 | `infra/ansible/staging.yml` | on the `vcl` inventory group: installs Docker if needed, pulls `{{ image }}` with `$GHCR_USER`/`$GHCR_TOKEN`, runs it as container `serve` on port 8000 with `--restart unless-stopped`, checks `/health` and `/predict`. Extra vars: `image`, optional `port` |
 | `scripts/release_version.py` | `next <prefix> <commit>` prints the next `<prefix>-<n>` from the git tags, or the one already at `<commit>`; `latest <prefix>` prints the highest existing one |
-| `scripts/vcl_staging.py` | `current` prints the live staging request id; `record <image> <version>` makes `.vcl_state.json` the staging reservation (`~/.vcl-pipeline/staging.json`) |
+| `scripts/vcl_staging.py` | `current [--role R]` prints the recorded request id; `live [--role R]` prints it only while VCL reports it `ready`; `record <image> <version> [--role R]` makes `.vcl_state.json` that role's reservation (`~/.vcl-pipeline/<role>.json`). `R` is `staging` (default) or `production` |
+| `infra/ansible/production.yml` | needs passwordless sudo; on the `vcl` group: installs k3s (pinned, no traefik) if needed; pulls the images into containerd with `$GHCR_USER`/`$GHCR_TOKEN`; seeds a fresh cluster with `seed_image`; starts `scripts/probe.py run` on the instance, applies `infra/k8s/serve.yaml.j2` (or `rollout undo`), waits, checks `/health` reports `version` and `/predict` answers, else `rollout undo`; writes `probe.json` and `rollout.json` to `{{ report_dir }}` on the controller. Doesn't fail on a rollback. Extra vars: `mode` (`deploy`/`undo`), `image`, `version`, optional `seed_image`, `seed_version`, `break_model`, and `report_dir`; leave unused ones out rather than empty |
+| `infra/k8s/serve.yaml.j2` | namespace `prod`; Deployment `serve` (3 replicas, `maxUnavailable: 0`, `/health` startup/readiness/liveness probes, `preStop` sleep, `MODEL_VERSION` set to the production version, `imagePullPolicy: IfNotPresent`); NodePort Service on 8000 → 30080. Vars: `serve_image`, `serve_version`, optional `serve_break`, `replicas`, `node_port`, `progress_deadline` |
+| `scripts/probe.py` | stdlib only. `run --url --out --stop-file` sends alternating `/health` and `/predict` until the stop file appears; `report <probe.json> <rollout.json> --expect rollout\|rollback` prints the Markdown report and exits 1 on any failed request, a wrong rollback outcome or a wrong final version; `undo-target` picks the revision to undo to |
 
 **The baseline.** `release-check` compares the candidate with the latest release candidate `rc-<n>`, the model on
 staging: it downloads `release.json` from that GitHub pre-release and passes its HF `path`, `revision`, `name` and
@@ -283,7 +288,67 @@ Every earlier image is still on GHCR as `serve:rc-<n>` and `serve:sha-<commit>`.
    into `dev` and release it through `dev` → `release` as usual. There's no need to revert `release` itself,
    because the next deploy replaces staging.
 
-Production rollback is part of the production deploy (issue #38).
+Production rolls back on its own during a deploy, and `rollback-drill` undoes the last release (see "Production").
+
+## Production
+
+Production is a single-node k3s cluster on one VCL CPU instance (profile `cpu-production`: the staging image, 16
+cores, 128 GB, 600 minutes, the student cap). It isn't permanent: the pipeline reserves it when it needs it and keeps
+it until the reservation ends, and for a demo it is brought up ahead of time so it looks like it has been running.
+
+**A deploy** (`deploy-production.yml`, on the `release` → `main` merge):
+
+1. `resolve` (hosted) finds the merged pull request's head (the `release` commit), the `rc-<n>` tag at it and that
+   pre-release's `release.json`. The image is its `serve_image`, `serve:sha-<release commit>`: the bytes staging
+   tested; nothing is rebuilt. It fails if the commit was never staged. The version is the next `model-<n>`
+   (`scripts/release_version.py next model`). The seed is the current champion's image (the latest `model-<n>`).
+2. `rollout` (`production-rollout.yml` on the controller) reuses the production reservation if VCL still reports it
+   ready (`scripts/vcl_staging.py live --role production`), otherwise reserves a new one (a cold start). It runs
+   `infra/ansible/production.yml`:
+   - installs k3s if needed and pulls the images into containerd with the run's GHCR token, so the cluster never
+     holds a registry credential (`imagePullPolicy: IfNotPresent`);
+   - on a fresh cluster, deploys the champion first, so the new release still arrives as a rolling update;
+   - starts `scripts/probe.py` on the instance, which sends an alternating `/health` and `/predict` every 0.1 s to the
+     Service and records each answer's version, applies the new release, and waits for the rollout;
+   - checks that `/health` reports the new version and `/predict` answers. If the new pods aren't Ready by the
+     progress deadline (180 s), or a check fails, it runs `kubectl rollout undo` on its own;
+   - copies `probe.json` and `rollout.json` back.
+
+   Whatever serves at the end is recorded as production (`~/.vcl-pipeline/production.json`), even after a rollback,
+   because it's a release that works. A new reservation is ended only if the playbook itself failed.
+3. `probe.py report --expect rollout` judges the run: any failed request, a rollback or a wrong final version fails
+   the job, and `record` doesn't run. The report (requests, failures, availability, longest outage, latency, and
+   which version answered when) is in the job summary and the `production-report` artifact.
+4. `record` (hosted) tags the image `serve:model-<n>` and `serve:production` (`docker buildx imagetools create`, no
+   rebuild), adds `model`, `production_commit` and `staged_as` to `release.json`, promotes it on Hugging Face
+   (`scripts/hf_models.py promote`) and publishes the GitHub release `model-<n>` with `release.json` and the report.
+
+**Why a rollout has no downtime** (`infra/k8s/serve.yaml.j2`): `maxUnavailable: 0` keeps the old pods until a new one
+is Ready; the readiness probe holds traffic until the model has loaded; the `preStop` sleep keeps a stopping pod
+serving while the Service drops it; and the progress deadline turns a release that never gets Ready into a failed
+rollout that can be undone. The probe runs on the instance, so it measures the Service, not the network from outside.
+
+**Before a demo**, run `production-provision` (less than 10 hours ahead; extend with `python -m vcl extend <minutes>
+<request id>` on the controller). It reserves or reuses production and serves the champion (or, before the first
+production release, the latest `rc-<n>`). It promotes nothing. Then a `release` → `main` merge rolls the new release
+onto it, and `rollback-drill` works on it.
+
+**Rollback drill** (`rollback-drill.yml`, manual, needs a live production; reserves nothing):
+
+- `broken-release` deploys the live image with no model (`serve_break`: `MODEL_DIR` points at an empty folder). The
+  one new pod never becomes Ready, so the old pods keep serving, the rollout passes its deadline and the playbook
+  rolls back. Passes only if it was rolled back, no request failed and the old version answers at the end.
+- `undo-last-release` undoes to the previous release under traffic (the newest earlier revision that the
+  broken-release drill didn't break: `probe.py undo-target`). Passes only with zero failed requests and the previous
+  version answering at the end. Production then serves that release until the next deploy; nothing is re-promoted.
+
+**Reaching it.** Only the controller can reach the instance. The job summary prints the IP, the Service address and
+a tunnel command (`ssh -J <you>@<controller> -p <port> -L 8000:<service ip>:8000 <vcl user>@<ip>`), then
+`curl localhost:8000/health`. On the instance: `k3s kubectl -n prod get pods`, `k3s kubectl -n prod rollout history
+deployment/serve` (the change cause is the version).
+
+**Limits.** One node, so no node-failure demo. A reservation that ends takes production with it; the next deploy
+cold-starts. If the VCL API can't be reached, `live` reports nothing and the deploy reserves a new instance.
 
 ## Modal fallback
 

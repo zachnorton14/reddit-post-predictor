@@ -44,7 +44,7 @@ on Hugging Face. Local copies go in `data/`, which git ignores.
 ## How a model ships
 
 ```
-feature branch ──► dev ──► release (staging on VCL) ──► main (production on Kubernetes, not built yet)
+feature branch ──► dev ──► release (staging on VCL) ──► main (production, k3s on VCL)
 ```
 
 1. **Experiment** on a feature branch: push `experiments/<name>.yaml`. Each run trains on a VCL GPU, is scored on
@@ -54,8 +54,9 @@ feature branch ──► dev ──► release (staging on VCL) ──► main (
    same pinned test data, and fails if `pr_auc` or `top10_hit_rate` drops more than 0.01.
 4. **Stage:** merging into `release` runs `deploy`. It builds a CPU inference image with the scored weights, serves
    it on a VCL instance, and publishes the GitHub pre-release `rc-<n>`.
-5. **Production** (merge into `main`): planned in issue #38. It will deploy the staged image to Kubernetes and
-   promote the model to champion on Hugging Face.
+5. **Production:** merging `release` into `main` runs `deploy-production`. It rolls the staged image out to a k3s
+   cluster on VCL under live traffic and rolls back on its own if anything fails. Only after a rollout with zero
+   failed requests does it publish `model-<n>` and promote the model to champion on Hugging Face.
 
 ## Workflows (`.github/workflows/`)
 
@@ -68,6 +69,9 @@ Full details, including runners and secrets: [`docs/pipeline.md`](docs/pipeline.
 | [`experiment.yml`](.github/workflows/experiment.yml) | push to a feature branch that changes `experiments/*.yaml`; manual | trains every listed run on a VCL L40S, scores on validation, stores the runs on HF, posts a table on the PR |
 | [`release-check.yml`](.github/workflows/release-check.yml) | PR from `dev` into `release` | scores the `candidate.yaml` model against the latest `rc-<n>` (else the champion) on test; job `trained-candidate` is required on `release` |
 | [`deploy.yml`](.github/workflows/deploy.yml) | push to `release` | builds the serve image, deploys it to the VCL staging instance, checks `/health` and `/predict`, publishes `rc-<n>` |
+| [`deploy-production.yml`](.github/workflows/deploy-production.yml) | push to `main`; manual | rolls the staged `rc-<n>` image out to k3s on VCL under traffic, then tags `model-<n>` and promotes it on HF |
+| [`production-provision.yml`](.github/workflows/production-provision.yml) | manual | brings production up with the current champion ahead of a demo; promotes nothing |
+| [`rollback-drill.yml`](.github/workflows/rollback-drill.yml) | manual | on live production under traffic: a broken release is rolled back automatically, or the last release is undone |
 | [`train-eval.yml`](.github/workflows/train-eval.yml) | manual only | retrains `pipeline/train.py`'s model on a VCL GPU and uploads it to HF |
 | [`train-eval-modal.yml`](.github/workflows/train-eval-modal.yml) | manual only | the same on a Modal GPU, a paid fallback for when VCL is unavailable |
 | [`vcl-cleanup.yml`](.github/workflows/vcl-cleanup.yml) | every 30 minutes; manual | ends VCL reservations that a crashed job left open |
