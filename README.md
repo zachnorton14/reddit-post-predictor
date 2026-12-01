@@ -69,7 +69,7 @@ Full details, including runners and secrets: [`docs/pipeline.md`](docs/pipeline.
 | [`experiment.yml`](.github/workflows/experiment.yml) | push to a feature branch that changes `experiments/*.yaml`; manual | trains every listed run on a VCL L40S, scores on validation, stores the runs on HF, posts a table on the PR |
 | [`release-check.yml`](.github/workflows/release-check.yml) | PR from `dev` into `release` | scores the `candidate.yaml` model against the latest `rc-<n>` (else the champion) on test; job `trained-candidate` is required on `release` |
 | [`deploy.yml`](.github/workflows/deploy.yml) | push to `release` | builds the serve image, deploys it to the VCL staging instance, checks `/health` and `/predict`, publishes `rc-<n>` |
-| [`deploy-production.yml`](.github/workflows/deploy-production.yml) | push to `main`; manual | rolls the staged `rc-<n>` image out to k3s on VCL under traffic, then tags `model-<n>` and promotes it on HF |
+| [`deploy-production.yml`](.github/workflows/deploy-production.yml) | push to `main`; manual = dry run (any branch) | rolls the staged `rc-<n>` image out to k3s on VCL under traffic, then tags `model-<n>` and promotes it on HF. A manual run tests that rollout and the rollback drills on a throwaway instance |
 | [`production-provision.yml`](.github/workflows/production-provision.yml) | manual | brings production up with the current champion ahead of a demo; promotes nothing |
 | [`rollback-drill.yml`](.github/workflows/rollback-drill.yml) | manual | on live production under traffic: a broken release is rolled back automatically, or the last release is undone |
 | [`train-eval.yml`](.github/workflows/train-eval.yml) | manual only | retrains `pipeline/train.py`'s model on a VCL GPU and uploads it to HF |
