@@ -54,6 +54,25 @@ def test_a_failed_pull_prints_why_containerd_died():
     assert block["rescue"][-1].get("ansible.builtin.fail"), "the deploy must still stop after the diagnosis"
 
 
+def test_k3s_runs_without_the_network_policy_controller():
+    # It panics on VCL's INPUT chain (dry run #4), taking containerd down with it.
+    names = [t["name"] for t in tasks()]
+    config_task = next(t for t in tasks() if t.get("ansible.builtin.copy", {}).get("dest") == "/etc/rancher/k3s/config.yaml")
+    config = yaml.safe_load(config_task["ansible.builtin.copy"]["content"])
+    assert config["disable-network-policy"] is True
+    assert config["prefer-bundled-bin"] is True
+    assert names.index(config_task["name"]) < names.index("Install k3s (single node, no ingress controller)")
+    restart = next(t for t in tasks() if t.get("ansible.builtin.systemd", {}).get("name") == "k3s")
+    assert "k3s_config.changed" in restart["when"], "an existing install must restart to pick up the config"
+
+
+def test_the_deploy_checks_that_k3s_stays_up_before_pulling():
+    names = [t["name"] for t in tasks()]
+    check = next(t for t in tasks() if t["name"].startswith("Check that k3s stays up"))
+    assert "NRestarts" in check["ansible.builtin.shell"]
+    assert names.index(check["name"]) < names.index("Pull the images into containerd")
+
+
 def conditionals(node) -> list[str]:
     """Every conditional expression in the playbook (YAML booleans like `changed_when: false` excluded)."""
     found = []

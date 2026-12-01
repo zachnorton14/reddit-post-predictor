@@ -62,6 +62,31 @@
         path: "{{ k3s_bin }}"
       register: k3s_installed
 
+    - name: Make k3s's config folder
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        mode: "0755"
+
+    # Dry run #4: k3s panicked about every 9 s ("chain `INPUT' in table `filter' is incompatible, use 'nft' tool"), so
+    # containerd went down with it and every pull got EOF. The network policy controller lists the INPUT chain with the
+    # VM's iptables 1.8.7, which can't read the rules VCL's firewall puts there, and treats that as fatal. We use no
+    # NetworkPolicy, so it's off; k3s's bundled (newer) iptables is preferred for the rest.
+    - name: Write k3s's config (no network policy controller, bundled iptables)
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/config.yaml
+        mode: "0644"
+        content: |
+          disable-network-policy: true
+          prefer-bundled-bin: true
+      register: k3s_config
+
+    - name: Restart k3s with the new config
+      when: k3s_installed.stat.exists and k3s_config.changed
+      ansible.builtin.systemd:
+        name: k3s
+        state: restarted
+
     - name: Install k3s (single node, no ingress controller)
       when: not k3s_installed.stat.exists
       block:
@@ -84,6 +109,22 @@
       until: node_ready.rc == 0
       retries: 10
       delay: 10
+      changed_when: false
+
+    # A node can report Ready from before a crash, so check that k3s stays up before relying on it.
+    - name: Check that k3s stays up for 30 seconds
+      ansible.builtin.shell: |
+        before=$(systemctl show k3s -p NRestarts --value)
+        sleep 30
+        after=$(systemctl show k3s -p NRestarts --value)
+        if [ "$before" != "$after" ] || ! systemctl is-active --quiet k3s; then
+          echo "k3s restarted $((after - before)) times in 30 s. Its last errors:" >&2
+          journalctl -u k3s --no-pager --since "-2 min" 2>&1 | grep -iE "panic|fatal|level=error" | tail -n 20 >&2
+          exit 1
+        fi
+        echo "k3s stayed up (restarts: $after)"
+      args:
+        executable: /bin/bash
       changed_when: false
 
     - name: Make the work folder
