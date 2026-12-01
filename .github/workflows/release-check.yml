@@ -12,6 +12,11 @@
 # (champion.json), and with neither the check passes on the candidate alone.
 # On a pass, the job uploads the artifact `release-<head commit>` (release.json: what was scored, at which
 # revision, and both models' metrics). deploy.yml finds it by that name.
+#
+# Only a different model is scored. If candidate.yaml names the model on staging (same name, type and weight bytes,
+# `hf_models.py same-model`), nothing is reserved: `trained-candidate` runs on a hosted runner and records the staged
+# release's folder, revision and test scores for this commit (`hf_models.py reuse-release`). A code-only release
+# then passes in a minute or two. To score the same weights again, change candidate.yaml (or retrain them).
 name: release-check
 
 on:
@@ -44,6 +49,7 @@ jobs:
       baseline_revision: ${{ steps.base.outputs.revision }}
       baseline_name: ${{ steps.base.outputs.name }}
       baseline_type: ${{ steps.base.outputs.type }}
+      same_model: ${{ steps.same.outputs.same_model }}
     steps:
       # Fail rather than skip: a skipped job would count as a passing required check.
       - name: Only pull requests from this repo's dev branch
@@ -87,9 +93,25 @@ jobs:
             echo "$k=$(python -c "import json,sys; print(json.load(open('baseline/release.json'))[sys.argv[1]])" $k)" >> "$GITHUB_OUTPUT"
           done
           echo "Baseline: \`$tag\` (staging), \`$(python -c "import json; r=json.load(open('baseline/release.json')); print(r['name'], r['path'], r['revision'][:7])")\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Is the candidate the model on staging?
+        id: same
+        if: steps.base.outputs.version != ''
+        run: |
+          same=$(python scripts/hf_models.py same-model cand.json baseline/release.json)
+          echo "same_model=$same" >> "$GITHUB_OUTPUT"
+          if [ "$same" = true ]; then
+            echo "Same model as \`${{ steps.base.outputs.version }}\` (name, type and weights): its test scores are reused, nothing is scored." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.same.outputs.same_model == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-release
+          path: baseline/release.json
+          retention-days: 1
 
   image:
     needs: plan
+    if: needs.plan.outputs.same_model != 'true'  # nothing is scored, so no training image is needed
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -125,7 +147,10 @@ jobs:
   # Keep this job's name: branch protection on `release` requires `trained-candidate`.
   trained-candidate:
     needs: [plan, image]
-    runs-on: [self-hosted, Linux]
+    # Runs when plan passed and image passed or was skipped (same model). If plan fails, this is skipped like before.
+    if: ${{ !failure() && !cancelled() }}
+    # The same model needs no GPU, so it doesn't wait for the self-hosted controller
+    runs-on: ${{ needs.plan.outputs.same_model == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted", "Linux"]') }}
     environment: vcl
     timeout-minutes: 120
     permissions:
@@ -146,18 +171,21 @@ jobs:
           python-version: "3.12"
 
       - name: Set up tools
+        if: needs.plan.outputs.same_model != 'true'
         run: |
           python -m venv .venv
           .venv/bin/pip install -q -r vcl/requirements.txt ansible-core "huggingface_hub>=0.25"
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Pin the dataset revision for this check
+        if: needs.plan.outputs.same_model != 'true'
         id: data
         run: |
           rev=$(python -c "from huggingface_hub import HfApi; print(HfApi().dataset_info('$DATASET').sha)")
           echo "revision=$rev" >> "$GITHUB_OUTPUT"
 
       - name: Reserve a GPU instance
+        if: needs.plan.outputs.same_model != 'true'
         id: vcl
         # Scoring only: about 10-20 minutes for DeBERTa-large. The RTX 2080 Ti is enough for inference.
         run: |
@@ -171,6 +199,7 @@ jobs:
           python scripts/vcl_ledger.py add
 
       - name: Write the SSH key
+        if: needs.plan.outputs.same_model != 'true'
         env:
           VCL_SSH_KEY: ${{ secrets.VCL_SSH_KEY }}
         run: |
@@ -178,9 +207,11 @@ jobs:
           echo "KEY=$key" >> "$GITHUB_ENV"
 
       - name: Set up Docker and the GPU runtime on the instance
+        if: needs.plan.outputs.same_model != 'true'
         run: ansible-playbook -i vcl_inventory.ini --private-key "$KEY" infra/ansible/train.yml --tags setup
 
       - name: Score the candidate and the champion on test
+        if: needs.plan.outputs.same_model != 'true'
         run: |
           mkdir -p gate
           ansible-playbook -i vcl_inventory.ini --private-key "$KEY" infra/ansible/gate.yml \
@@ -193,7 +224,7 @@ jobs:
             -e baseline_name="${{ needs.plan.outputs.baseline_name }}" -e baseline_type="${{ needs.plan.outputs.baseline_type }}"
 
       - name: End the reservation
-        if: always()
+        if: always() && needs.plan.outputs.same_model != 'true'
         run: |
           if [ -f .vcl_state.json ]; then
             id=$(python -c "import json; print(json.load(open('.vcl_state.json'))['request_id'])")
@@ -202,6 +233,7 @@ jobs:
           rm -f vcl_inventory.ini .vcl_state.json "$KEY"
 
       - name: Compare the candidate against the baseline
+        if: needs.plan.outputs.same_model != 'true'
         env:
           BASELINE: ${{ needs.plan.outputs.baseline_version }}
         run: |
@@ -216,7 +248,32 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           python3 scripts/compare_metrics.py gate/metrics.json gate/champion_metrics.json
 
+      - name: Same model as on staging - reuse its test scores
+        if: needs.plan.outputs.same_model == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: baseline-release
+          path: baseline
+
+      - name: Record the staged release for this commit
+        if: needs.plan.outputs.same_model == 'true'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          BASELINE: ${{ needs.plan.outputs.baseline_version }}
+        run: |
+          mkdir -p release
+          python3 scripts/hf_models.py reuse-release baseline/release.json "$HEAD_SHA" "$PR" \
+            "$(python3 -c "import json; print(json.load(open('baseline/release.json'))['image'])")" "$GITHUB_RUN_ID" "$BASELINE" \
+            > release/release.json
+          {
+            echo "### Release check: \`${{ needs.plan.outputs.name }}\` is unchanged from \`$BASELINE\`"
+            echo "Not scored again. Test scores from that release check:"
+            echo; echo '```'; python3 -c "import json; print(json.dumps(json.load(open('release/release.json'))['metrics'], indent=2))"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat release/release.json
+
       - name: Record what passed
+        if: needs.plan.outputs.same_model != 'true'
         env:
           PATH_: ${{ needs.plan.outputs.path }}
           NAME_: ${{ needs.plan.outputs.name }}
