@@ -62,6 +62,43 @@
         path: "{{ k3s_bin }}"
       register: k3s_installed
 
+    - name: Make k3s's config folder
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        mode: "0755"
+
+    # Dry run #4: k3s panicked about every 9 s ("chain `INPUT' in table `filter' is incompatible, use 'nft' tool"), so
+    # containerd went down with it and every pull got EOF. The network policy controller lists the INPUT chain with the
+    # VM's iptables 1.8.7, which can't read the rules VCL's firewall puts there, and treats that as fatal. We use no
+    # NetworkPolicy, so it's off; k3s's bundled (newer) iptables is preferred for the rest.
+    # Dry run #5: k3s stayed up, but no request reached the Service's cluster IP. kube-proxy (iptables mode) adds its
+    # jumps to the same INPUT chain first and skips the whole rule sync when that fails, so it runs in nftables mode
+    # (beta and on by default in Kubernetes 1.31), which keeps its rules in its own nft table. It uses the nft tool.
+    - name: Install nft (kube-proxy's nftables mode uses it)
+      ansible.builtin.apt:
+        name: nftables
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Write k3s's config (no network policy controller, kube-proxy in nftables mode, bundled iptables)
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/config.yaml
+        mode: "0644"
+        content: |
+          disable-network-policy: true
+          kube-proxy-arg:
+            - proxy-mode=nftables
+          prefer-bundled-bin: true
+      register: k3s_config
+
+    - name: Restart k3s with the new config
+      when: k3s_installed.stat.exists and k3s_config.changed
+      ansible.builtin.systemd:
+        name: k3s
+        state: restarted
+
     - name: Install k3s (single node, no ingress controller)
       when: not k3s_installed.stat.exists
       block:
@@ -86,19 +123,103 @@
       delay: 10
       changed_when: false
 
+    # A node can report Ready from before a crash, so check that k3s stays up before relying on it.
+    - name: Check that k3s stays up for 30 seconds
+      ansible.builtin.shell: |
+        before=$(systemctl show k3s -p NRestarts --value)
+        sleep 30
+        after=$(systemctl show k3s -p NRestarts --value)
+        if [ "$before" != "$after" ] || ! systemctl is-active --quiet k3s; then
+          echo "k3s restarted $((after - before)) times in 30 s. Its last errors:" >&2
+          journalctl -u k3s --no-pager --since "-2 min" 2>&1 | grep -iE "panic|fatal|level=error" | tail -n 20 >&2
+          exit 1
+        fi
+        echo "k3s stayed up (restarts: $after)"
+      args:
+        executable: /bin/bash
+      changed_when: false
+
     - name: Make the work folder
       ansible.builtin.file:
         path: "{{ work }}"
         state: directory
         mode: "0755"
 
-    - name: Pull the images into containerd ({{ [image, seed_image] | select | unique | join(', ') }})
+    - name: Note how many times k3s has restarted before pulling
       when: mode == 'deploy'
-      ansible.builtin.command:
-        argv: [k3s, crictl, pull, --creds, "{{ lookup('env', 'GHCR_USER') }}:{{ lookup('env', 'GHCR_TOKEN') }}", "{{ item }}"]
-      loop: "{{ [image, seed_image] | select | unique | list }}"
-      no_log: true  # the GHCR token is on the command line; it expires with the workflow run
-      changed_when: true
+      ansible.builtin.command: systemctl show k3s -p NRestarts --value
+      register: k3s_restarts_before
+      changed_when: false
+
+    # Three ways in, so one quirk can't stop a deploy, and every error is printed (with the token removed; GitHub also
+    # masks it). The serve image is public, so the first try uses no credentials: GHCR rejects bad credentials with
+    # 403 even for a public image. The token is passed in the environment, never on a logged command line.
+    # If containerd dies (dry run #3: every pull got "error reading from server: EOF", then "connection refused" while
+    # systemd restarted k3s), each round waits for it to answer again, and the rescue prints why it died.
+    - name: Pull the images into containerd
+      when: mode == 'deploy'
+      block:
+        - name: Pull the images into containerd ({{ [image, seed_image] | select | unique | join(', ') }})
+          ansible.builtin.shell: |
+            set -u
+            img={{ item | quote }}
+            nl=$'\n'
+            errors=""
+            redact() { if [ -n "${GHCR_TOKEN:-}" ]; then sed "s|${GHCR_TOKEN}|***|g"; else cat; fi; }
+            for attempt in 1 2 3; do
+              if out=$(k3s crictl pull "$img" 2>&1); then
+                echo "pulled $img without credentials (attempt $attempt)"; exit 0
+              fi
+              errors="${errors}${nl}[attempt $attempt] crictl pull: $out"
+              if [ -n "${GHCR_TOKEN:-}" ]; then
+                if out=$(k3s crictl pull --creds "${GHCR_USER:-token}:${GHCR_TOKEN}" "$img" 2>&1); then
+                  echo "pulled $img with the run's GHCR token (attempt $attempt)"; exit 0
+                fi
+                errors="${errors}${nl}[attempt $attempt] crictl pull --creds: $out"
+              fi
+              # Straight through containerd, past the CRI API, into the namespace the kubelet reads.
+              if out=$(k3s ctr -n k8s.io images pull "$img" 2>&1); then
+                echo "pulled $img with ctr (attempt $attempt)"; exit 0
+              fi
+              errors="${errors}${nl}[attempt $attempt] ctr images pull: $(printf '%s' "$out" | tail -n 5)"
+              # Give containerd up to 2 minutes to answer again (systemd restarts k3s if it died) before the next round.
+              for _ in $(seq 1 24); do k3s crictl version > /dev/null 2>&1 && break; sleep 5; done
+            done
+            printf "couldn't pull %s:%s\n" "$img" "$errors" | redact >&2
+            exit 1
+          args:
+            executable: /bin/bash
+          environment:
+            GHCR_USER: "{{ lookup('env', 'GHCR_USER') }}"
+            GHCR_TOKEN: "{{ lookup('env', 'GHCR_TOKEN') }}"
+          loop: "{{ [image, seed_image] | select | unique | list }}"
+          changed_when: true
+      rescue:
+        # containerd.log is where a containerd panic goes (k3s keeps it out of the journal); an OOM kill shows in dmesg.
+        - name: Collect why the pull failed (k3s restarts, containerd's log, the k3s log, memory, disk, the kernel)
+          ansible.builtin.shell: |
+            echo "== k3s restarts: {{ k3s_restarts_before.stdout | default('?') }} before the pull, $(systemctl show k3s -p NRestarts --value) now"
+            echo "== uptime, memory, disk"; uptime; free -m; df -h / /var/lib/rancher 2>/dev/null
+            echo "== kernel: OOM kills"; dmesg -T 2>/dev/null | grep -iE "out of memory|oom-kill|killed process" | tail -n 20
+            echo "== k3s service"; systemctl status k3s --no-pager -l 2>&1 | head -n 15
+            log=/var/lib/rancher/k3s/agent/containerd/containerd.log
+            echo "== containerd.log: panics and errors"
+            grep -nE "panic|fatal|level=error|goroutine 1 " "$log" 2>/dev/null | tail -n 40
+            echo "== containerd.log: last 40 lines"; tail -n 40 "$log" 2>/dev/null
+            echo "== k3s journal: errors"
+            journalctl -u k3s --no-pager --since "-15 min" 2>&1 | grep -iE "panic|fatal|level=error|exited|killed|signal|oom" | tail -n 60
+            echo "== k3s journal: last 40 lines"; journalctl -u k3s --no-pager --since "-15 min" 2>&1 | tail -n 40
+          register: pull_diagnosis
+          changed_when: false
+          failed_when: false
+
+        - name: Show why the pull failed
+          ansible.builtin.debug:
+            var: pull_diagnosis.stdout_lines
+
+        - name: Stop the deploy (the pull errors and the diagnosis are above)
+          ansible.builtin.fail:
+            msg: "Couldn't pull the images into containerd. See the errors from the pull task and the diagnosis above."
 
     # -- what is serving now -------------------------------------------------------------------------------------
 
@@ -170,6 +291,47 @@
         argv: "{{ kubectl + ['get', 'service', 'serve', '-o', 'jsonpath={.spec.clusterIP}'] }}"
       register: svc
       changed_when: false
+
+    # Every request goes through the Service's cluster IP, so check it answers before measuring anything (dry run #5
+    # spent 11 minutes rolling out and back with no request getting through). If it doesn't, print why and stop.
+    - name: Check the Service answers
+      block:
+        - name: Check the Service answers (http://{{ svc.stdout }}:8000/health)
+          ansible.builtin.uri:
+            url: "http://{{ svc.stdout }}:8000/health"
+            timeout: 5
+          register: svc_health
+          until: svc_health.status == 200
+          retries: 12
+          delay: 5
+      rescue:
+        - name: Collect why the Service doesn't answer (pods, a pod directly, kube-proxy's rules, the firewall, the k3s log)
+          ansible.builtin.shell: |
+            echo "== pods and endpoints"; k3s kubectl -n prod get pods,endpoints -o wide 2>&1
+            pod=$(k3s kubectl -n prod get endpoints serve -o jsonpath='{.subsets[0].addresses[0].ip}' 2>/dev/null)
+            echo "== a pod directly (${pod:-none}):8000/health"; [ -n "$pod" ] && curl -sS -m 5 "http://$pod:8000/health" 2>&1; echo
+            echo "== kube-proxy's mode"; curl -sS -m 5 localhost:10249/proxyMode 2>&1; echo
+            echo "== kube-proxy's nft table (nftables mode)"; nft list table ip kube-proxy 2>&1 | grep -E "{{ svc.stdout }}|chain " | head -n 30
+            echo "== kube-proxy's iptables rules (iptables mode)"; iptables -t nat -S KUBE-SERVICES 2>&1 | head -n 10
+            echo "== the firewall's INPUT and FORWARD chains"; nft list chain ip filter INPUT 2>&1 | head -n 40
+            nft list chain ip filter FORWARD 2>&1 | head -n 20
+            echo "== tools"; uname -r; command -v nft; nft --version 2>&1
+            echo "== k3s journal: kube-proxy, flannel, iptables and nft errors"
+            journalctl -u k3s --no-pager --since "-30 min" 2>&1 | grep -iE "proxier|proxy|flannel|iptables|nft" \
+              | grep -iE "error|fail|fatal|panic|E[0-9]{4} " | tail -n 40
+          args:
+            executable: /bin/bash
+          register: svc_diagnosis
+          changed_when: false
+          failed_when: false
+
+        - name: Show why the Service doesn't answer
+          ansible.builtin.debug:
+            var: svc_diagnosis.stdout_lines
+
+        - name: Stop the deploy (the diagnosis is above)
+          ansible.builtin.fail:
+            msg: "The Service at http://{{ svc.stdout }}:8000 doesn't answer, so a rollout can't be measured. See the diagnosis above."
 
     - name: Decide whether there is a rollout to measure
       ansible.builtin.set_fact:
