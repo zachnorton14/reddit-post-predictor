@@ -29,8 +29,10 @@ gh pr create --base dev --fill
 - `experiment.yml` starts on the push. It reserves an L40S, trains MiniLM once with `TUNED` (seed 42, about
   8 minutes) and scores it on 2024 validation over all subreddits.
 - The first run on a branch can also rebuild the training image, which adds time.
-- When it ends, the PR gets a results table: the run's validation `pr_auc`, `top10_hit_rate` and `spearman` next
-  to the deployed model's. Expect about 0.15 macro AP, against about 0.14 for the shipped settings.
+- When it ends, the PR gets a results table: the run's validation `pr_auc`, `top10_hit_rate` and `spearman`. The
+  table adds the deployed model's row only after production promotes a champion. Until then, compare by hand with
+  the shipped settings on validation (`MODEL_LOG.md`): 0.1424 macro AP and 16.1% top-10 hit rate. Expect about
+  0.15 for the tuned run.
 - The weights are stored on Hugging Face at `experiments/minilm_tuned/<short commit>/tuned_s42/`. The table links
   that folder.
 
