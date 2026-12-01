@@ -34,8 +34,10 @@ BASE_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 MODELS = ("study", "tuned")
 # The shipped settings (dadjokes_models.finetune defaults). The study tries these first.
 SHIPPED = {"lr": 5e-5, "batch_size": 128, "epochs": 3, "max_len": 96, "weight_decay": 0.01, "warmup": 0.06}
-# Fill in from the study's best.json "params" to train the chosen settings with `--models tuned`.
-TUNED: dict | None = None
+# The chosen settings, trained with `--models tuned`: the study's best trial (results/minilm_optuna/best.json, trial 10,
+# 0.1517 macro val AP against 0.1424 for SHIPPED; one seed, picked on validation only). Rounded; to try others, copy a
+# study's best.json "params" here.
+TUNED: dict | None = {"lr": 4.3e-5, "batch_size": 32, "epochs": 2, "max_len": 128, "weight_decay": 0.001, "warmup": 0.15}
 
 
 def model_name(model, seed) -> str:
