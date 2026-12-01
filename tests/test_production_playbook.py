@@ -31,8 +31,27 @@ def tasks() -> list[dict]:
     return yaml.safe_load(PLAYBOOK.read_text(encoding="utf-8"))[0]["tasks"]
 
 
+def all_tasks(items=None) -> list[dict]:
+    """Every task, including those inside block / rescue / always."""
+    found = []
+    for t in tasks() if items is None else items:
+        found.append(t)
+        for section in ("block", "rescue", "always"):
+            found += all_tasks(t.get(section, []))
+    return found
+
+
 def pull_task() -> dict:
-    return next(t for t in tasks() if t["name"].startswith("Pull the images into containerd"))
+    return next(t for t in all_tasks() if t["name"].startswith("Pull the images into containerd (")
+                and "ansible.builtin.shell" in t)
+
+
+def test_a_failed_pull_prints_why_containerd_died():
+    block = next(t for t in all_tasks() if t["name"] == "Pull the images into containerd" and "block" in t)
+    diagnosis = block["rescue"][0]["ansible.builtin.shell"]
+    for source in ("containerd/containerd.log", "journalctl -u k3s", "dmesg", "NRestarts", "free -m"):
+        assert source in diagnosis
+    assert block["rescue"][-1].get("ansible.builtin.fail"), "the deploy must still stop after the diagnosis"
 
 
 def conditionals(node) -> list[str]:
@@ -117,6 +136,7 @@ def stub_k3s(tmp_path: Path, behaviour: dict) -> Path:
     k3s.write_text(f"""#!/bin/bash
 echo "$*" >> "{tmp_path}/calls"
 case "$*" in
+  "crictl version"*) exit 0 ;;
   "crictl pull --creds"*) echo "denied for $GHCR_USER:$GHCR_TOKEN" >&2; exit {behaviour.get('creds', 1)} ;;
   "crictl pull"*) echo "anonymous pull refused" >&2; exit {behaviour.get('anon', 1)} ;;
   "ctr -n k8s.io images pull"*) echo "ctr: connection reset" >&2; exit {behaviour.get('ctr', 1)} ;;
