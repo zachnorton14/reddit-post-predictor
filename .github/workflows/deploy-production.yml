@@ -13,25 +13,46 @@
 #
 # A fresh production instance is seeded with the current champion (the latest model-<n>) first, so the new release
 # still arrives as a monitored rolling update. See docs/pipeline.md "Production".
+#
+# Manual run = dry run (the default), from any branch: the same rollout on a new throwaway instance, then the rollback
+# drills on it, then the instance is ended. Nothing is recorded, tagged, promoted or published, and production isn't
+# touched. Use it to test changes to the production path before they reach main:
+#   gh workflow run deploy-production.yml --ref <branch> [-f rc=rc-<n>] [-f drill=false]
+# A real re-deploy of main's release (for example after a transient failure): run it from main with -f dry_run=false.
 name: deploy-production
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Test on a throwaway instance (nothing recorded or promoted). false re-deploys main's release
+        type: boolean
+        default: true
+      rc:
+        description: "Dry run: the release candidate to deploy (default: the latest rc-<n>)"
+        type: string
+        default: ""
+      drill:
+        description: "Dry run: also run the broken-release and undo-last-release drills"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
   packages: write
   actions: read
 
-# Shared with production-provision and rollback-drill: one change to production at a time.
+# Shared with production-provision and rollback-drill: one change to production at a time. A dry run doesn't touch
+# production, so it only queues behind other dry runs of the same branch.
 concurrency:
-  group: production
+  group: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && format('production-dry-run-{0}', github.ref) || 'production' }}
   cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}/serve
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
 
 jobs:
   resolve:
@@ -48,33 +69,60 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0  # the rc-<n> and model-<n> tags
-      - name: Find the release candidate staged at the merged release commit
+      - name: Find the release candidate staged at the merged release commit (dry run - the one asked for)
         id: staged
+        env:
+          RC_INPUT: ${{ inputs.rc }}
         run: |
-          # The PR this commit merged (its head is the staged release commit), not just the first PR listed.
-          head=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" \
-            --jq '[.[] | select(.merge_commit_sha == "${{ github.sha }}")][0].head.sha // empty')
-          [ -n "$head" ] || { echo "::error::${{ github.sha }} did not come from a pull request (merge release into main)"; exit 1; }
-          rc=$(git tag --points-at "$head" --list 'rc-*' | sort -t- -k2 -n | tail -1)
-          [ -n "$rc" ] || { echo "::error::${head:0:7} was never staged: no rc-<n> tag at it. Merge release into main only after deploy succeeded."; exit 1; }
+          if [ "$DRY_RUN" = "true" ]; then
+            rc=${RC_INPUT:-$(python3 scripts/release_version.py latest rc)}
+            [ -n "$rc" ] && git rev-parse -q --verify "refs/tags/$rc" > /dev/null \
+              || { echo "::error::No release candidate ${rc:-rc-<n>} to dry-run"; exit 1; }
+            head=$(git rev-parse "$rc^{commit}")
+          else
+            # The PR this commit merged (its head is the staged release commit), not just the first PR listed.
+            head=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" \
+              --jq '[.[] | select(.merge_commit_sha == "${{ github.sha }}")][0].head.sha // empty')
+            [ -n "$head" ] || { echo "::error::${{ github.sha }} did not come from a pull request (merge release into main)"; exit 1; }
+            rc=$(git tag --points-at "$head" --list 'rc-*' | sort -t- -k2 -n | tail -1)
+            [ -n "$rc" ] || { echo "::error::${head:0:7} was never staged: no rc-<n> tag at it. Merge release into main only after deploy succeeded."; exit 1; }
+          fi
           gh release download "$rc" --pattern release.json --dir release
           image=$(python3 -c "import json; print(json.load(open('release/release.json'))['serve_image'])")
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           echo "image=$image" >> "$GITHUB_OUTPUT"
+          [ "$DRY_RUN" = "true" ] && echo "**Dry run** on a throwaway instance: nothing is recorded or promoted." >> "$GITHUB_STEP_SUMMARY"
           echo "Deploying \`$rc\` (\`$image\`), staged at ${head:0:7}" >> "$GITHUB_STEP_SUMMARY"
       - name: Pick the production version
         id: version
-        run: echo "version=$(python3 scripts/release_version.py next model '${{ github.sha }}')" >> "$GITHUB_OUTPUT"
+        env:
+          RC: ${{ steps.staged.outputs.rc }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then echo "version=dryrun-$RC" >> "$GITHUB_OUTPUT"
+          else echo "version=$(python3 scripts/release_version.py next model '${{ github.sha }}')" >> "$GITHUB_OUTPUT"; fi
       - name: Find the current champion (seeds a fresh production instance)
         id: seed
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          RC: ${{ steps.staged.outputs.rc }}
+          IMAGE_TO_DEPLOY: ${{ steps.staged.outputs.image }}
         run: |
           champ=$(python3 scripts/release_version.py latest model)
           if [ -n "$champ" ] && [ "$champ" != "$VERSION" ]; then
             gh release download "$champ" --pattern release.json --dir seed
             echo "image=$(python3 -c "import json; print(json.load(open('seed/release.json'))['serve_image'])")" >> "$GITHUB_OUTPUT"
             echo "version=$champ" >> "$GITHUB_OUTPUT"
+          elif [ "$DRY_RUN" = "true" ]; then
+            # No champion yet: seed with the release candidate before this one, else this image under another version,
+            # so the dry run still measures a rolling update and the undo drill has a release to go back to.
+            prev=$(git tag --list 'rc-*' | sort -t- -k2 -n | awk -v rc="$RC" '$0 == rc {print last; exit} {last = $0}')
+            if [ -n "$prev" ] && gh release download "$prev" --pattern release.json --dir seed; then
+              echo "image=$(python3 -c "import json; print(json.load(open('seed/release.json'))['serve_image'])")" >> "$GITHUB_OUTPUT"
+              echo "version=dryrun-$prev" >> "$GITHUB_OUTPUT"
+            else
+              echo "image=$IMAGE_TO_DEPLOY" >> "$GITHUB_OUTPUT"
+              echo "version=dryrun-$RC-seed" >> "$GITHUB_OUTPUT"
+            fi
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -95,9 +143,12 @@ jobs:
       seed_image: ${{ needs.resolve.outputs.seed_image }}
       seed_version: ${{ needs.resolve.outputs.seed_version }}
       expect: rollout
+      dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+      drill: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && inputs.drill }}
 
   record:
     needs: [resolve, rollout]
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

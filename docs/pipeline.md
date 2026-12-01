@@ -32,10 +32,10 @@ A model is trained once and then only scored.
 | `experiment.yml` | push to a feature branch that changes `experiments/*.yaml`; manual (`-f config=...`) | hosted + self-hosted controller | runs every listed research run on a VCL L40S, validation only; stores each on HF; posts a table on the PR (see "Experiments"). Advisory, never blocks. |
 | `vcl-cleanup.yml` | every 30 minutes; manual | self-hosted controller | ends reservations that a pipeline job recorded but couldn't end (`scripts/vcl_ledger.py`) |
 | `deploy.yml` | push to `release`; manual = dry run | hosted + self-hosted controller | downloads the weights at the revision `release-check` scored, builds the CPU inference image, serves it on a VCL `cpu-staging` instance and checks it answers, publishes the pre-release `rc-<n>` with `release.json` (see "Staging"). No promotion. |
-| `deploy-production.yml` | push to `main`; manual | hosted + self-hosted controller | finds the `rc-<n>` staged at the merged release commit, rolls its image out to k3s on the VCL `cpu-production` instance under traffic (`production-rollout.yml`), then tags `serve:model-<n>`, promotes on HF and publishes `model-<n>` (see "Production") |
+| `deploy-production.yml` | push to `main`; manual = dry run (any branch) | hosted + self-hosted controller | finds the `rc-<n>` staged at the merged release commit, rolls its image out to k3s on the VCL `cpu-production` instance under traffic (`production-rollout.yml`), then tags `serve:model-<n>`, promotes on HF and publishes `model-<n>` (see "Production"). A manual run tests the same rollout and the rollback drills on a throwaway instance (see "Dry run") |
 | `production-provision.yml` | manual | hosted + self-hosted controller | brings production up with the current champion ahead of a demo; promotes nothing |
 | `rollback-drill.yml` | manual (`scenario`: `broken-release`, `undo-last-release`) | self-hosted controller | on the live production cluster, under traffic: a release whose model doesn't load is rolled back automatically, or the last release is undone; passes only with zero failed requests |
-| `production-rollout.yml` | called by the three above | self-hosted controller | one monitored change to production: reuse or reserve the instance, `infra/ansible/production.yml`, record it, judge the traffic report |
+| `production-rollout.yml` | called by the three above | self-hosted controller | one monitored change to production: reuse or reserve the instance, `infra/ansible/production.yml`, record it, judge the traffic report. `dry_run`: a new throwaway instance in environment `vcl`, nothing recorded, ended at the end; `drill` adds both rollback drills |
 
 ## Runners
 
@@ -135,7 +135,7 @@ Each owner can change the interface; update the workflows with it.
 | `infra/ansible/staging.yml` | on the `vcl` inventory group: installs Docker if needed, pulls `{{ image }}` with `$GHCR_USER`/`$GHCR_TOKEN`, runs it as container `serve` on port 8000 with `--restart unless-stopped`, checks `/health` and `/predict`. Extra vars: `image`, optional `port` |
 | `scripts/release_version.py` | `next <prefix> <commit>` prints the next `<prefix>-<n>` from the git tags, or the one already at `<commit>`; `latest <prefix>` prints the highest existing one |
 | `scripts/vcl_staging.py` | `current [--role R]` prints the recorded request id; `live [--role R]` prints it only while VCL reports it `ready`; `record <image> <version> [--role R]` makes `.vcl_state.json` that role's reservation (`pipeline-state/vcl/<role>.json` in the HF model repo, via `scripts/vcl_state.py`; `$VCL_LEDGER_DIR` for a local folder). `R` is `staging` (default) or `production` |
-| `infra/ansible/production.yml` | needs passwordless sudo; on the `vcl` group: installs k3s (pinned, no traefik) if needed; pulls the images into containerd with `$GHCR_USER`/`$GHCR_TOKEN`; seeds a fresh cluster with `seed_image`; starts `scripts/probe.py run` on the instance, applies `infra/k8s/serve.yaml.j2` (or `rollout undo`), waits, checks `/health` reports `version` and `/predict` answers, else `rollout undo`; writes `probe.json` and `rollout.json` to `{{ report_dir }}` on the controller. Doesn't fail on a rollback. Extra vars: `mode` (`deploy`/`undo`), `image`, `version`, optional `seed_image`, `seed_version`, `break_model`, and `report_dir`; leave unused ones out rather than empty |
+| `infra/ansible/production.yml` | needs passwordless sudo; on the `vcl` group: installs k3s (pinned, no traefik) if needed; pulls the images into containerd (without credentials first, since the image is public, then with `$GHCR_USER`/`$GHCR_TOKEN`, then with `ctr`; up to 3 rounds, printing each error with the token removed); seeds a fresh cluster with `seed_image`; starts `scripts/probe.py run` on the instance, applies `infra/k8s/serve.yaml.j2` (or `rollout undo`), waits, checks `/health` reports `version` and `/predict` answers, else `rollout undo`; writes `probe.json` and `rollout.json` to `{{ report_dir }}` on the controller. Doesn't fail on a rollback. Extra vars: `mode` (`deploy`/`undo`), `image`, `version`, optional `seed_image`, `seed_version`, `break_model`, and `report_dir`; leave unused ones out rather than empty |
 | `infra/k8s/serve.yaml.j2` | namespace `prod`; Deployment `serve` (3 replicas, `maxUnavailable: 0`, `/health` startup/readiness/liveness probes, `preStop` sleep, `MODEL_VERSION` set to the production version, `imagePullPolicy: IfNotPresent`); NodePort Service on 8000 → 30080. Vars: `serve_image`, `serve_version`, optional `serve_break`, `replicas`, `node_port`, `progress_deadline` |
 | `scripts/probe.py` | stdlib only. `run --url --out --stop-file` sends alternating `/health` and `/predict` until the stop file appears; `report <probe.json> <rollout.json> --expect rollout\|rollback` prints the Markdown report and exits 1 on any failed request, a wrong rollback outcome or a wrong final version; `undo-target` picks the revision to undo to |
 
@@ -380,6 +380,20 @@ onto it, and `rollback-drill` works on it.
 - `undo-last-release` undoes to the previous release under traffic (the newest earlier revision that the
   broken-release drill didn't break: `probe.py undo-target`). Passes only with zero failed requests and the previous
   version answering at the end. Production then serves that release until the next deploy; nothing is re-promoted.
+
+**Dry run** (`deploy-production.yml` run by hand, the default; from any branch): tests the production path before it
+reaches main, so a broken playbook costs a branch push instead of a `release` → `main` round trip.
+
+```sh
+gh workflow run deploy-production.yml --ref <branch>               # the latest rc-<n>, then both drills
+gh workflow run deploy-production.yml --ref <branch> -f rc=rc-2 -f drill=false
+```
+
+It reserves a new `cpu-production` instance (environment `vcl`, so any branch can run it; it never looks at or
+touches the live production), seeds it with the champion (else the previous `rc-<n>`), rolls the chosen `rc-<n>` onto
+it under traffic as `dryrun-rc-<n>`, judges the report, then runs the `broken-release` and `undo-last-release` drills
+on the same instance, and ends it. It records, tags, promotes and publishes nothing. A real re-deploy of `main`'s
+release (after a transient failure) is `gh workflow run deploy-production.yml --ref main -f dry_run=false`.
 
 **Reaching it.** Only the controller that last connected to the instance can reach it (`runner` in the production
 record). The job summary prints the IP, the Service address and
