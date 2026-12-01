@@ -1,0 +1,6 @@
+# Optuna study of the shipped MiniLM's fine-tuning settings (tune_minilm.py): up to 20 trials on one L40S,
+# each scored on 2024 validation like the release gate. The run folder keeps the best trial's weights.
+runner: tune_minilm.py
+type: minilm
+runs:
+  - {model: study, seeds: [42]}

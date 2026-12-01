@@ -1,5 +1,45 @@
 # Project notes: EDA and baselines (handoff)
 
+## Update 2026-11-30: Optuna study of MiniLM's fine-tuning settings (12 of 20 trials)
+
+Question: do different fine-tuning settings make the shipped MiniLM (`dadjokes_models-22M-minilm_l6`) better?
+Config `experiments/minilm_optuna.yaml`, runner `tune_minilm.py`, commit `4b98eac`,
+[run 46500624732](https://github.com/zachnorton14/reddit-post-predictor/actions/runs/46500624732) on one L40S.
+Weights of the best trial: `zachnorton03/reddit-post-predictor-models` → `experiments/minilm_optuna/4b98eac/study_s42/`
+(model name `tune_minilm-22M-study_s42`, type `minilm`). Every trial: `results/minilm_optuna/trials.csv`.
+
+- **Setup:** `dadjokes_models.finetune` on r/dadjokes, train 2011–2023 (266,053 posts), seed 42, TPE sampler (seed 42),
+  no pruning. It searched learning rate, batch size, epochs, max tokens, weight decay and warmup. Trial 0 is the shipped
+  settings. Each trial is scored like the release gate: macro `pr_auc` over 11 subreddits on 2024 validation
+  (322,498 posts, `jbduran/textonly-subreddit-predictors`). Test not scored.
+- **Cut short:** the run was blocking the staging deploy, so it was cancelled after 12 finished trials (trial 12 was
+  in its first epoch). The run folder was copied off the instance first. `best.json` and `trials.csv` were written
+  from `study.db` afterwards. The pipeline didn't score the uploaded run (no `val_eval.json`).
+- These numbers are macro over 11 subreddits and are not comparable with the dadjokes-only validation AP above.
+
+| Trial | Settings | Val AP (macro) | Top-10% hit | Spearman | Dadjokes AP |
+|---|---|---:|---:|---:|---:|
+| 0 (shipped) | lr 5e-5, batch 128, 3 epochs, 96 tokens, wd 0.01, warmup 0.06 | 0.1424 | 16.1% | 0.124 | 0.2429 |
+| **10 (best)** | lr 4.3e-5, batch 32, 2 epochs, 128 tokens, wd 0.001, warmup 0.15 | **0.1517** | **17.6%** | **0.148** | 0.2439 |
+| 1 | lr 3.1e-5, batch 32, 2 epochs, 128 tokens | 0.1497 | 17.4% | 0.141 | 0.2419 |
+| 11 | lr 4.7e-5, batch 32, 2 epochs, 128 tokens | 0.1472 | 16.9% | 0.140 | 0.2424 |
+| 3 | lr 2.4e-5, batch 128, 2 epochs, 160 tokens | 0.1464 | 17.0% | 0.141 | 0.2376 |
+| 2 | lr 1.8e-4, batch 32, 2 epochs, 96 tokens | 0.1070 | 10.5% | 0.049 | 0.1122 |
+
+The other six trials scored 0.1225–0.1444. A trial took 5.5–12.4 minutes.
+
+What it means:
+- The best trial beats the shipped settings by +0.009 macro AP, +1.5 points of top-10% hit rate and +0.025 Spearman
+  on validation. That is one seed, and the best of 12 on validation is biased upward, so the gain is a lead, not a
+  proven win.
+- Its settings aren't a one-off: the three trials with batch 32, 128 tokens, 2 epochs and lr 3–5e-5 all beat the
+  shipped settings (0.1472–0.1517). Smaller batches and longer inputs look like the real change.
+- Learning rates above about 1.4e-4 hurt badly (0.107–0.135).
+- On dadjokes alone, the best trial ties the shipped settings (0.2439 against 0.2429). The gain is on the other ten
+  subreddits, which the dadjokes-trained model never saw in training.
+- To confirm: retrain trial 10's settings and the shipped settings on two more seeds (`--models tuned`), or ship it
+  and let the release check compare both on test. The gate fails only if test drops more than 0.01.
+
 ## Update 2026-11-18: DeBERTa-large seeds (attention vs mean pooling)
 
 Question: does DeBERTa-v3-large hold its one-seed gain over base, and does 4-query attention pooling matter on
