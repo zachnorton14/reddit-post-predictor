@@ -1,0 +1,8 @@
+# Demo config: train MiniLM once with the Optuna study's chosen settings (tune_minilm.py TUNED), seed 42, on one L40S.
+# It sits in experiments/demo/ so pushing it here starts nothing. In the demo, move it to experiments/ and push:
+#   git mv experiments/demo/minilm_tuned.yaml experiments/ && git commit -m "Train the tuned MiniLM" && git push
+# About 8 minutes of training plus setup. See docs/demo.md.
+runner: tune_minilm.py
+type: minilm
+runs:
+  - {model: tuned, seeds: [42]}
