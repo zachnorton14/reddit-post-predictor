@@ -1,5 +1,19 @@
 # Model experiment log
 
+## Tuned MiniLM in production (`model-2`) — 2026-12-01
+
+`tune_minilm-22M-tuned_s42` (the study's best settings, trained once, seed 42) passed the release check and was
+rolled out to production as `model-2`. Test, macro over 11 subreddits, same pinned data:
+
+| Model | Test AP | Test top-10% hit | Test Spearman |
+|---|---:|---:|---:|
+| `model-1` `dadjokes_models-22M-minilm_l6` | 0.1464 | 17.0% | 0.127 |
+| `model-2` `tune_minilm-22M-tuned_s42` | 0.1499 | 17.3% | 0.138 |
+
+One seed; +0.0035 AP is within seed noise. Details in `PROJECT_NOTES.md` (2026-12-01).
+
+---
+
 ## MiniLM Optuna study — 2026-11-30
 
 An Optuna study tuned the fine-tuning settings of the shipped MiniLM (12 of 20 trials finished; seed 42). Scores are

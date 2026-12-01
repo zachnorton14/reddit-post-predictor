@@ -5,11 +5,14 @@ This runbook takes the MiniLM settings that the Optuna study chose (`tune_minilm
 test, stage on VCL and roll out to production. Each step says what to push or merge, which workflow starts, and
 about how long it takes. Workflow details are in `docs/pipeline.md`.
 
+**This demo has run once, on 2026-12-01:** experiment on PR #60 (commit `3cea51f`), release check and staging as
+`rc-4` (PR #61), production as `model-2` (PR #62, 568 requests during the rollout, none failed). `tune_minilm-22M-tuned_s42`
+is now the champion, and `experiments/minilm_tuned.yaml` is already on `dev`. To run it again, see step 1.
+
 ## Before the demo
 
 - You need write access to the repo, `gh` signed in, and a clone with `origin/dev` up to date.
-- Work on a branch from `zach/minilm-optuna`, or from `dev` after that PR merges. The runner, `TUNED` and the
-  demo config come from that PR.
+- Branch from `origin/dev`. The runner, `TUNED` and the demo config are all on `dev`.
 - Check the open release PRs first. Only one `dev` → `release` PR can be open at a time. If one is open (for
   example "Release ... as rc-2"), the demo's step 3 uses that PR: it updates when `dev` changes. Agree with its
   author before you merge into `dev`.
@@ -20,20 +23,22 @@ about how long it takes. Workflow details are in `docs/pipeline.md`.
 ## 1. Train the tuned model (experiment)
 
 ```sh
-git switch -c <you>/demo-tuned origin/zach/minilm-optuna
-git mv experiments/demo/minilm_tuned.yaml experiments/
+git switch -c <you>/demo-tuned origin/dev
+git mv experiments/demo/minilm_tuned.yaml experiments/minilm_tuned_demo.yaml   # minilm_tuned.yaml is taken
 git commit -m "Train the tuned MiniLM" && git push -u origin HEAD
 gh pr create --base dev --fill
 ```
 
+The config's file name becomes its Hugging Face folder, so a re-run lands in `experiments/minilm_tuned_demo/...`.
+Use that folder in step 2.
+
 - `experiment.yml` starts on the push. It reserves an L40S, trains MiniLM once with `TUNED` (seed 42, about
   8 minutes) and scores it on 2024 validation over all subreddits.
 - The first run on a branch can also rebuild the training image, which adds time.
-- When it ends, the PR gets a results table: the run's validation `pr_auc`, `top10_hit_rate` and `spearman`. The
-  table adds the deployed model's row only after production promotes a champion. Until then, compare by hand with
-  the shipped settings on validation (`MODEL_LOG.md`): 0.1424 macro AP and 16.1% top-10 hit rate. Expect about
-  0.15 for the tuned run.
-- The weights are stored on Hugging Face at `experiments/minilm_tuned/<short commit>/tuned_s42/`. The table links
+- When it ends, the PR gets a results table: the run's validation `pr_auc`, `top10_hit_rate` and `spearman`, next to
+  the deployed champion's row. The old shipped settings scored 0.1424 macro AP and 16.1% top-10 hit rate on
+  validation (`MODEL_LOG.md`); expect about 0.15 for the tuned run.
+- The weights are stored on Hugging Face at `experiments/minilm_tuned_demo/<short commit>/tuned_s42/`. The table links
   that folder.
 
 What to show: the push starting the workflow, the VCL reservation in the log, and the table on the PR.
@@ -43,7 +48,7 @@ What to show: the push starting the workflow, the VCL reservation in the log, an
 On the same branch, point `candidate.yaml` at the run. Use the folder from the PR table:
 
 ```yaml
-path: experiments/minilm_tuned/<short commit>/tuned_s42
+path: experiments/minilm_tuned_demo/<short commit>/tuned_s42
 name: tune_minilm-22M-tuned_s42
 type: minilm
 ```
@@ -94,3 +99,7 @@ Then continue from step 2. These are the same settings before rounding, trained 
 - The settings were picked on validation only. Test is used only by the release check in step 3.
 - The gain over the shipped settings (+0.009 macro val AP) is one seed and the best of 12 trials, so it may be
   smaller on test. The gate passes if the model doesn't drop more than 0.01. It doesn't need to win.
+- On the 2026-12-01 run, test came out at 0.1499 macro `pr_auc` and 17.3% `top10_hit_rate` against `model-1`'s
+  0.1464 and 17.0%: a gain of +0.0035 AP, within seed noise.
+- A re-run trains the same settings again with seed 42, so it should score close to `model-2`. The gate compares the
+  re-run against `model-2`, and it passes as long as the re-run doesn't drop more than 0.01.

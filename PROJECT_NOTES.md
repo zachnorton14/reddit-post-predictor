@@ -1,5 +1,35 @@
 # Project notes: EDA and baselines (handoff)
 
+## Update 2026-12-01: tuned MiniLM shipped to production as `model-2`
+
+Question: does MiniLM trained once with the study's best settings (trial 10 below) hold up on test against the
+model in production? Config `experiments/minilm_tuned.yaml`, runner `tune_minilm.py --models tuned`, commit
+`3cea51f` (PR #60), [experiment run 46562592166](https://github.com/zachnorton14/reddit-post-predictor/actions/runs/46562592166)
+on one L40S. Weights: `zachnorton03/reddit-post-predictor-models` → `experiments/minilm_tuned/3cea51f/tuned_s42/`
+(`tune_minilm-22M-tuned_s42`, type `minilm`, HF revision `e0b0c01`).
+
+- **Setup:** `dadjokes_models.finetune` on r/dadjokes, train before 2024, seed 42, settings `TUNED` in
+  `tune_minilm.py` (lr 4.3e-5, batch 32, 2 epochs, 128 tokens, weight decay 0.001, warmup 0.15). Chosen on
+  validation only (the study below).
+- **Test:** the release check ([run 46566615831](https://github.com/zachnorton14/reddit-post-predictor/actions/runs/46566615831),
+  PR #61) scored it and the champion on the same pinned test data, dataset revision `0d0f857`, all 11 subreddits
+  (289,765 posts, up to 40,000 per subreddit). Macro averages:
+
+| Model | Test AP (macro) | Top-10% hit | Spearman | Dadjokes AP |
+|---|---:|---:|---:|---:|
+| `model-1` `dadjokes_models-22M-minilm_l6` (old settings) | 0.1464 | 17.0% | 0.127 | n/a |
+| **`model-2` `tune_minilm-22M-tuned_s42`** | **0.1499** | **17.3%** | **0.138** | 0.2623 |
+
+- **Shipped:** staged as `rc-4`, then rolled out to production on k3s as `model-2` (PR #62). During the rollout,
+  568 requests got 0 failures, p50 17 ms, p95 38 ms.
+
+What it means:
+- The validation gain from the study (+0.009 AP) shrank to +0.0035 AP and +0.3 points of hit rate on test. That
+  is one seed and within seed noise, so the honest reading is "at least as good", not "better". Spearman improved
+  more (+0.011).
+- The pipeline worked end to end with a model chosen on validation: experiment, choose, gate on test, stage,
+  zero-downtime production rollout, promotion.
+
 ## Update 2026-11-30: Optuna study of MiniLM's fine-tuning settings (12 of 20 trials)
 
 Question: do different fine-tuning settings make the shipped MiniLM (`dadjokes_models-22M-minilm_l6`) better?

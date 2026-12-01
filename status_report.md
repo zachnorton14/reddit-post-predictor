@@ -3,7 +3,27 @@
 Team: Jonathan Duran-Ortiz (jbduran), Zach Norton (zanorton), Cooper Sizemore (cgsizem3).
 Proposal: [`DevOps Project Proposal.txt`](DevOps%20Project%20Proposal.txt). Pipeline details: [`docs/pipeline.md`](docs/pipeline.md).
 
-## Where we are
+## Update 2026-12-01: all six stages run
+
+The report below was written before stages 5 and 6 existed. Since then:
+
+- **Stage 5 (deploy) is built.** Merging into `release` serves the gated model on a VCL CPU staging instance and
+  publishes the pre-release `rc-<n>` (`deploy.yml`). Merging `release` into `main` rolls the same image out to a
+  k3s cluster on a VCL production instance under nonstop traffic, and rolls back on its own if the new pods never
+  become ready (`deploy-production.yml`, `infra/ansible/production.yml`, `infra/k8s/serve.yaml.j2`). We chose both:
+  a VCL instance for staging and Kubernetes for production.
+- **Stage 6 (records) is written by real releases.** Each production release publishes the GitHub release
+  `model-<n>` with `release.json` and the rollout's traffic report, tags the model on Hugging Face and updates
+  `champion.json`. `model-1` (`dadjokes_models-22M-minilm_l6`) and `model-2` (`tune_minilm-22M-tuned_s42`, the
+  Optuna-tuned MiniLM) have shipped this way. The `model-1` → `model-2` rollout answered 568 requests with none failed
+  (p95 latency 38 ms).
+- **Testing depth:** `scripts/probe.py` measures availability and latency during every rollout, and
+  `rollback-drill.yml` checks an automatic rollback and an undo on live production. A separate inference latency
+  benchmark and an A/B traffic split were not built.
+
+Full details: [`docs/pipeline.md`](docs/pipeline.md) "Staging" and "Production"; how to repeat it: [`docs/demo.md`](docs/demo.md).
+
+## Where we are (original report)
 
 As shown in our deployment pipeline figure, the first four stages are built and running. Stage 1 works right now. A pull request into dev runs Ruff and pytest, and a change to the code or to the Hugging Face dataset runs data validation. For a dataset change, a webhook relay starts the run. Stages 2 and 3 (build, provision, train, evaluate) work too. A workflow builds the training Docker image and reserves a VCL GPU from a self-hosted controller. Ansible then sets up Docker and the NVIDIA runtime on the instance, and the job trains and evaluates there. It always ends the reservation, and a cleanup job ends any reservation that a crashed job left open. The first real run trained our fine-tuned MiniLM in about 6 minutes on an L40S. Stage 4 compares the candidate with the deployed model on the same pinned test data. It fails if PR-AUC or the top-10% hit rate drops by more than 0.01, and it is the required check on our dev to release pull request. What remains is stage 5 (deploy) and most of stage 6 (records). The deploy workflow exists, but the inference container, the serve script and the production target are not built. We have not decided between a VCL staging instance and Kubernetes yet. The record format is defined (champion.json, release.json, a model-<n> tag and a GitHub release with model version, Git commit, dataset revision and metrics). It will first be written by the first release, which hasn't happened. From the testing depth area, integration tests and artifact checks are done. The inference latency benchmark and the A/B traffic simulation are not started.
 
