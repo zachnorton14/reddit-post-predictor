@@ -9,6 +9,11 @@
 #   3. Record whatever is serving at the end as production, even after a rollback: it's a release that worked.
 #   4. Judge the traffic report (scripts/probe.py report --expect ...). Any failed request fails the job.
 # A new reservation is ended only if the playbook itself failed (nothing usable is serving on it).
+#
+# dry_run: the same playbook on a throwaway instance, from any branch (environment `vcl`, not `production`). It always
+# reserves a new instance and never touches the live one, records nothing, and ends the instance at the end. With
+# `drill`, it then runs the broken-release and undo-last-release drills on that instance. deploy-production.yml's
+# manual run uses this to test changes to the production path before they reach main.
 name: production-rollout
 
 on:
@@ -45,6 +50,14 @@ on:
         description: reserve a new instance when no production is live
         type: boolean
         default: true
+      dry_run:
+        description: test on a new throwaway instance (environment vcl); never touches or records production
+        type: boolean
+        default: false
+      drill:
+        description: dry run only - after the deploy, run the broken-release and undo-last-release drills on it
+        type: boolean
+        default: false
     outputs:
       final_version:
         value: ${{ jobs.rollout.outputs.final_version }}
@@ -54,8 +67,9 @@ on:
 jobs:
   rollout:
     runs-on: [self-hosted, Linux]
-    environment: production
-    timeout-minutes: 90
+    # A dry run runs from any branch, so it uses `vcl` (same VCL secrets, no branch policy); `production` allows main only.
+    environment: ${{ inputs.dry_run && 'vcl' || 'production' }}
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: read
@@ -92,9 +106,18 @@ jobs:
         id: vcl
         env:
           RESERVE: ${{ inputs.reserve }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          live=$(python scripts/vcl_staging.py live --role production --json)
-          if [ -n "$live" ]; then
+          live=""
+          # Not in an `if` condition, so a failed read stops the job (bash -e) instead of reserving a second production.
+          if [ "$DRY_RUN" != "true" ]; then live=$(python scripts/vcl_staging.py live --role production --json); fi
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: reserving a throwaway cpu-production instance. Production is not touched." >> "$GITHUB_STEP_SUMMARY"
+            python -m vcl up cpu-production --inventory vcl_inventory.ini
+            # The cleanup sweep ends it if this job dies; the last step ends it otherwise.
+            python scripts/vcl_ledger.py add
+            echo "cold=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$live" ]; then
             id=$(python -c "import json,sys; print(json.loads(sys.argv[1])['request_id'])" "$live")
             echo "Production is live: VCL request $id. Rolling onto it." >> "$GITHUB_STEP_SUMMARY"
             # Writes the inventory and opens the instance's firewall to this controller again.
@@ -154,7 +177,7 @@ jobs:
 
       # Whatever serves now worked (a rollback leaves the previous release), so it is production.
       - name: Record it as production
-        if: steps.playbook.outcome == 'success'
+        if: steps.playbook.outcome == 'success' && !inputs.dry_run
         env:
           FINAL_IMAGE: ${{ steps.final.outputs.image }}
           FINAL_VERSION: ${{ steps.final.outputs.version }}
@@ -176,8 +199,38 @@ jobs:
           cat report/report.md >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
+      # The same two scenarios as rollback-drill.yml, on the throwaway instance: a release whose model doesn't load
+      # must be rolled back automatically, then an undo to the previous release, both with zero failed requests.
+      - name: "Dry run: rollback drills on the same instance"
+        if: inputs.dry_run && inputs.drill && steps.playbook.outcome == 'success'
+        run: |
+          set +e
+          status=0
+          drill() {  # <name> <expect> <mode> <break_model>
+            dir="$PWD/report/$1"
+            mkdir -p "$dir"
+            printf '{"mode": "%s", "break_model": %s, "report_dir": "%s"}' "$3" "$4" "$dir" > "vars-$1.json"
+            if ansible-playbook -i vcl_inventory.ini --private-key "$KEY" infra/ansible/production.yml -e @"vars-$1.json"; then
+              python scripts/probe.py report "$dir/probe.json" "$dir/rollout.json" --expect "$2" --out "$dir/report.md" || status=1
+              { echo; echo "#### Drill: $1"; cat "$dir/report.md"; } >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::The $1 drill's playbook failed"
+              status=1
+            fi
+          }
+          drill broken-release rollback deploy true
+          drill undo-last-release rollout undo false
+          exit $status
+
       - name: End the new reservation if nothing is serving on it
-        if: failure() && steps.vcl.outputs.cold == 'true' && steps.playbook.outcome != 'success'
+        if: failure() && !inputs.dry_run && steps.vcl.outputs.cold == 'true' && steps.playbook.outcome != 'success'
+        env:
+          REQUEST_ID: ${{ steps.vcl.outputs.request_id }}
+        run: |
+          python -m vcl down "$REQUEST_ID" && python scripts/vcl_ledger.py remove "$REQUEST_ID"
+
+      - name: "Dry run: end the throwaway instance"
+        if: always() && inputs.dry_run && steps.vcl.outputs.request_id != ''
         env:
           REQUEST_ID: ${{ steps.vcl.outputs.request_id }}
         run: |
@@ -185,7 +238,7 @@ jobs:
 
       - name: Clean up
         if: always()
-        run: rm -f vcl_inventory.ini .vcl_state.json vars.json "$KEY"
+        run: rm -f vcl_inventory.ini .vcl_state.json vars.json vars-*.json "$KEY"
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -196,7 +249,7 @@ jobs:
           retention-days: 90
 
       - name: How to reach production
-        if: steps.playbook.outcome == 'success'
+        if: steps.playbook.outcome == 'success' && !inputs.dry_run
         env:
           IP: ${{ steps.vcl.outputs.ip }}
           SSH_USER: ${{ steps.vcl.outputs.user }}
