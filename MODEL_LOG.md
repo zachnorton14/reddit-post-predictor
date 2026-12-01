@@ -1,5 +1,22 @@
 # Model experiment log
 
+## MiniLM Optuna study — 2026-11-30
+
+An Optuna study tuned the fine-tuning settings of the shipped MiniLM (12 of 20 trials finished; seed 42). Scores are
+macro averages over 11 subreddits on 2024 validation, the metric the release gate uses on test.
+
+| Model | Val AP | Val top-10% hit | Val Spearman |
+|---|---:|---:|---:|
+| Shipped settings (trial 0) | 0.1424 | 16.1% | 0.124 |
+| Best trial 10 (`tune_minilm-22M-study_s42`) | 0.1517 | 17.6% | 0.148 |
+
+Trial 10 uses batch 32, 128 tokens, 2 epochs, lr 4.3e-5, weight decay 0.001 and warmup 0.15. It is one seed and the
+best of 12 trials, so treat the gain as a lead until more seeds or the test gate confirm it. Details are in
+`PROJECT_NOTES.md` (2026-11-30) and `results/minilm_optuna/`. For reference, the shipped model scored 0.1464 test
+AP and 17.0% test top-10% hit rate in the release check for PR #42.
+
+---
+
 ## Neural prototype update — 2026-11-14
 
 The completed setup/punchline MiniLM prototype uses a shared text encoder, title

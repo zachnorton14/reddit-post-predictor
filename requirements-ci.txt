@@ -7,6 +7,7 @@ pandas>=2.2
 pyarrow>=17
 scikit-learn>=1.5
 scipy
+optuna>=4.0  # tests/test_tune_minilm.py
 fastapi
 httpx
 jinja2  # renders infra/k8s/serve.yaml.j2 in tests/test_k8s_manifest.py, as Ansible does

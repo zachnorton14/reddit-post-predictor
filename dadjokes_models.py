@@ -221,12 +221,18 @@ def fit_hgb(data, extra=None, max_iter=600, learning_rate=0.05, max_leaf_nodes=3
 
 
 def finetune(data, model_name="sentence-transformers/all-MiniLM-L6-v2", max_len=96, batch_size=128, epochs=3,
-             lr=5e-5, patience=1, folds=None, return_model=False):
+             lr=5e-5, patience=1, folds=None, return_model=False, weight_decay=0.01, warmup=0.06,
+             on_epoch=None):
     """Fine-tune a transformer encoder with a linear head to predict the target (squared error).
 
-    Early stopping on validation Spearman. Returns predictions for train/val/test from the best epoch. With
-    `folds`, the train predictions are out-of-fold (one model per fold), for stacking; that costs `folds` x time.
-    With `return_model`, out["model"] holds what predict_net() needs: net, tok, mu, sd, max_len, model_name.
+    Early stopping on validation Spearman. Returns predictions for train/val/test from the best epoch (an empty test
+    split, as in a validation-only load, gives empty test predictions). With `folds`, the train predictions are
+    out-of-fold (one model per fold), for stacking; that costs `folds` x time. With `return_model`, out["model"]
+    holds what predict_net() needs: net, tok, mu, sd, max_len, model_name.
+
+    `warmup` is the share of steps spent warming up the learning rate. `on_epoch(epoch, predict)` runs after each
+    epoch (0-based) with a function that predicts texts with the current weights. It may raise to stop training, as
+    an Optuna pruner does.
     """
     import torch
     from transformers import AutoTokenizer
@@ -243,9 +249,9 @@ def finetune(data, model_name="sentence-transformers/all-MiniLM-L6-v2", max_len=
     def train_one(tr_idx):
         torch.manual_seed(data.cfg.seed)
         net = regression_net(model_name).to(dev)
-        opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=0.01)
+        opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=weight_decay)
         steps = epochs * (len(tr_idx) // batch_size + 1)
-        sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.06)
+        sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=warmup)
         rng = np.random.default_rng(data.cfg.seed)
         tr_txt = [texts["train"][i] for i in tr_idx]
         tr_y = (y_all[tr_idx] - mu) / sd
@@ -267,6 +273,8 @@ def finetune(data, model_name="sentence-transformers/all-MiniLM-L6-v2", max_len=
             pv = predict(net, texts["val"])
             v = spearmanr(pv, data.val.metric_pct).statistic
             print(f"  epoch {ep + 1}: val spearman {v:.4f} ({time.time() - t0:.0f}s)", flush=True)
+            if on_epoch:
+                on_epoch(ep, lambda txt: predict(net, txt))
             if v > best[0]:
                 best, bad = (v, {k: t.detach().clone() for k, t in net.state_dict().items()}), 0
             else:
@@ -284,7 +292,7 @@ def finetune(data, model_name="sentence-transformers/all-MiniLM-L6-v2", max_len=
             print(f" fold {f + 1}/{folds}")
             oof[te] = predict(train_one(tr), [texts["train"][i] for i in te])
     net = train_one(np.arange(n))
-    out = {"val": predict(net, texts["val"]), "test": predict(net, texts["test"])}
+    out = {"val": predict(net, texts["val"]), "test": predict(net, texts["test"]) if texts["test"] else np.array([])}
     out["train"] = oof if folds else predict(net, texts["train"])
     out["seconds"] = time.time() - t0
     if return_model:

@@ -1,0 +1,19 @@
+{
+  "name": "tune_minilm-22M-study_s42",
+  "trial": 10,
+  "params": {
+    "lr": 4.291703393933007e-05,
+    "batch_size": 32,
+    "epochs": 2,
+    "max_len": 128,
+    "weight_decay": 0.0010448751851889647,
+    "warmup": 0.15143829557114102
+  },
+  "minutes": 7.589006630579631,
+  "val_dadjokes_pr_auc": 0.24386790172406833,
+  "val_pr_auc": 0.15170997397652933,
+  "val_spearman": 0.1482917671311326,
+  "val_top10_hit_rate": 0.1759602287837916,
+  "trials": 12,
+  "shipped_settings_val_pr_auc": 0.14238942016929082
+}

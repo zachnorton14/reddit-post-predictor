@@ -16,6 +16,7 @@ The model that ships today is a fine-tuned MiniLM on r/dadjokes. A CI/CD pipelin
 | Workflows, VCL, secrets, Hugging Face storage, training image | `docs/pipeline.md` |
 | Roll back a bad staging release | `docs/pipeline.md` "Rolling back staging" |
 | Run research experiments on the GPU | `docs/pipeline.md` "Experiments", `pipeline/experiment.py` |
+| Demo the pipeline end to end (tuned MiniLM) | `docs/demo.md` |
 | Experiments, results, past decisions | `PROJECT_NOTES.md` (newest first), `MODEL_LOG.md` |
 | Dataset checks and leakage rules | `validate_dataset.py`, `textonly_data.py` |
 

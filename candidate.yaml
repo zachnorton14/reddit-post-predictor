@@ -8,6 +8,6 @@
 #
 # Choose it on validation (the experiment table), never on test. The release check scores it on test against the
 # deployed champion. Change it on a feature branch and merge into dev like any other change.
-path: models/dadjokes_models-22M-minilm_l6/model
-name: dadjokes_models-22M-minilm_l6
+path: experiments/minilm_tuned/3cea51f/tuned_s42
+name: tune_minilm-22M-tuned_s42
 type: minilm

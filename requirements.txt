@@ -8,6 +8,7 @@ pandas>=2.2
 pyarrow>=17
 scikit-learn>=1.5
 scipy
+optuna>=4.0  # tune_minilm.py
 sentence-transformers>=6.2
 torch>=2.14,<2.15
 transformers==5.20.2  # GLiDE (Qwen3.5) runs on this version; later ones renamed classes its package uses
