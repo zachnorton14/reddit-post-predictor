@@ -2,7 +2,8 @@
 #
 #   plan (hosted) ──► image (hosted) ──► experiment (self-hosted controller) ──► report (hosted)
 #
-# Starts on a push to a feature branch that adds or changes experiments/*.yaml, or by hand:
+# Starts on a push to a feature branch that adds or changes experiments/*.yaml (configs that only arrived by
+# merging dev are skipped), or by hand:
 #   gh workflow run experiment.yml --ref <branch> -f config=experiments/<name>.yaml
 # One reservation runs all changed configs in order (L40S; RTX 2080 Ti only if a config sets allow_fallback).
 # Each finished run goes to the HF models repo at experiments/<config>/<short commit>/<model>_s<seed>/ (weights
@@ -62,7 +63,11 @@ jobs:
             if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
               base=$(git merge-base origin/dev HEAD)
             fi
-            configs=$(git diff --name-only --diff-filter=AM "$base" HEAD -- 'experiments/*.yaml' | tr '\n' ' ')
+            pushed=$(git diff --name-only --diff-filter=AM "$base" HEAD -- 'experiments/*.yaml' | sort)
+            # Only configs this branch adds or changes relative to dev: a merge of dev brings in other people's
+            # configs, which already ran on their own branches, and those must not run again here
+            own=$(git diff --name-only --diff-filter=AM origin/dev...HEAD -- 'experiments/*.yaml' | sort)
+            configs=$(comm -12 <(echo "$pushed") <(echo "$own") | tr '\n' ' ')
           fi
           configs=$(echo $configs)
           if [ -z "$configs" ]; then echo "No changed configs to run."; exit 0; fi

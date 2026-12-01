@@ -1,4 +1,4 @@
-"""Models for one subreddit (dadjokes by default) that predict log engagement. `dadjokes_models.ipynb` runs them.
+"""Models for one subreddit (dadjokes by default) that predict log engagement. `run_dadjokes_models.py` runs them.
 
 The target is log engagement, ln(1 + score) + ln(1 + comments). Evaluation asks the project question: do the
 posts that the model ranks highest end up in the top 10% of their quarter? Models, from simple to sophisticated:
