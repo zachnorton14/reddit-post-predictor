@@ -72,12 +72,24 @@
     # containerd went down with it and every pull got EOF. The network policy controller lists the INPUT chain with the
     # VM's iptables 1.8.7, which can't read the rules VCL's firewall puts there, and treats that as fatal. We use no
     # NetworkPolicy, so it's off; k3s's bundled (newer) iptables is preferred for the rest.
-    - name: Write k3s's config (no network policy controller, bundled iptables)
+    # Dry run #5: k3s stayed up, but no request reached the Service's cluster IP. kube-proxy (iptables mode) adds its
+    # jumps to the same INPUT chain first and skips the whole rule sync when that fails, so it runs in nftables mode
+    # (beta and on by default in Kubernetes 1.31), which keeps its rules in its own nft table. It uses the nft tool.
+    - name: Install nft (kube-proxy's nftables mode uses it)
+      ansible.builtin.apt:
+        name: nftables
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Write k3s's config (no network policy controller, kube-proxy in nftables mode, bundled iptables)
       ansible.builtin.copy:
         dest: /etc/rancher/k3s/config.yaml
         mode: "0644"
         content: |
           disable-network-policy: true
+          kube-proxy-arg:
+            - proxy-mode=nftables
           prefer-bundled-bin: true
       register: k3s_config
 
@@ -279,6 +291,47 @@
         argv: "{{ kubectl + ['get', 'service', 'serve', '-o', 'jsonpath={.spec.clusterIP}'] }}"
       register: svc
       changed_when: false
+
+    # Every request goes through the Service's cluster IP, so check it answers before measuring anything (dry run #5
+    # spent 11 minutes rolling out and back with no request getting through). If it doesn't, print why and stop.
+    - name: Check the Service answers
+      block:
+        - name: Check the Service answers (http://{{ svc.stdout }}:8000/health)
+          ansible.builtin.uri:
+            url: "http://{{ svc.stdout }}:8000/health"
+            timeout: 5
+          register: svc_health
+          until: svc_health.status == 200
+          retries: 12
+          delay: 5
+      rescue:
+        - name: Collect why the Service doesn't answer (pods, a pod directly, kube-proxy's rules, the firewall, the k3s log)
+          ansible.builtin.shell: |
+            echo "== pods and endpoints"; k3s kubectl -n prod get pods,endpoints -o wide 2>&1
+            pod=$(k3s kubectl -n prod get endpoints serve -o jsonpath='{.subsets[0].addresses[0].ip}' 2>/dev/null)
+            echo "== a pod directly (${pod:-none}):8000/health"; [ -n "$pod" ] && curl -sS -m 5 "http://$pod:8000/health" 2>&1; echo
+            echo "== kube-proxy's mode"; curl -sS -m 5 localhost:10249/proxyMode 2>&1; echo
+            echo "== kube-proxy's nft table (nftables mode)"; nft list table ip kube-proxy 2>&1 | grep -E "{{ svc.stdout }}|chain " | head -n 30
+            echo "== kube-proxy's iptables rules (iptables mode)"; iptables -t nat -S KUBE-SERVICES 2>&1 | head -n 10
+            echo "== the firewall's INPUT and FORWARD chains"; nft list chain ip filter INPUT 2>&1 | head -n 40
+            nft list chain ip filter FORWARD 2>&1 | head -n 20
+            echo "== tools"; uname -r; command -v nft; nft --version 2>&1
+            echo "== k3s journal: kube-proxy, flannel, iptables and nft errors"
+            journalctl -u k3s --no-pager --since "-30 min" 2>&1 | grep -iE "proxier|proxy|flannel|iptables|nft" \
+              | grep -iE "error|fail|fatal|panic|E[0-9]{4} " | tail -n 40
+          args:
+            executable: /bin/bash
+          register: svc_diagnosis
+          changed_when: false
+          failed_when: false
+
+        - name: Show why the Service doesn't answer
+          ansible.builtin.debug:
+            var: svc_diagnosis.stdout_lines
+
+        - name: Stop the deploy (the diagnosis is above)
+          ansible.builtin.fail:
+            msg: "The Service at http://{{ svc.stdout }}:8000 doesn't answer, so a rollout can't be measured. See the diagnosis above."
 
     - name: Decide whether there is a rollout to measure
       ansible.builtin.set_fact:

@@ -61,6 +61,10 @@ def test_k3s_runs_without_the_network_policy_controller():
     config = yaml.safe_load(config_task["ansible.builtin.copy"]["content"])
     assert config["disable-network-policy"] is True
     assert config["prefer-bundled-bin"] is True
+    # kube-proxy in iptables mode skips its whole rule sync on the same chain (dry run #5); nftables mode needs nft.
+    assert "proxy-mode=nftables" in config["kube-proxy-arg"]
+    nft = next(t for t in tasks() if t.get("ansible.builtin.apt", {}).get("name") == "nftables")
+    assert names.index(nft["name"]) < names.index(config_task["name"])
     assert names.index(config_task["name"]) < names.index("Install k3s (single node, no ingress controller)")
     restart = next(t for t in tasks() if t.get("ansible.builtin.systemd", {}).get("name") == "k3s")
     assert "k3s_config.changed" in restart["when"], "an existing install must restart to pick up the config"
@@ -71,6 +75,16 @@ def test_the_deploy_checks_that_k3s_stays_up_before_pulling():
     check = next(t for t in tasks() if t["name"].startswith("Check that k3s stays up"))
     assert "NRestarts" in check["ansible.builtin.shell"]
     assert names.index(check["name"]) < names.index("Pull the images into containerd")
+
+
+def test_the_service_must_answer_before_traffic_starts():
+    names = [t["name"] for t in tasks()]
+    block = next(t for t in tasks() if t["name"] == "Check the Service answers")
+    assert names.index("Check the Service answers") < names.index("Decide whether there is a rollout to measure")
+    diagnosis = block["rescue"][0]["ansible.builtin.shell"]
+    for source in ("endpoints", "nft list table ip kube-proxy", "nft list chain ip filter INPUT", "journalctl -u k3s"):
+        assert source in diagnosis
+    assert block["rescue"][-1].get("ansible.builtin.fail"), "the deploy must stop when the Service doesn't answer"
 
 
 def conditionals(node) -> list[str]:
