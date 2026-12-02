@@ -15,6 +15,21 @@ Full format, runner contract and timing: `docs/pipeline.md` "Experiments".
 
 To ship a run, put its folder in `candidate.yaml` at the repo root (see `.claude/skills/model-release/SKILL.md`).
 
+## Configs here
+
+Each config's header comment says what it tests. Results are in `PROJECT_NOTES.md` (newest first).
+
+| Config | Runner | Question |
+|---|---|---|
+| `deberta_ladder.yaml` | `run_pooling.py` | DeBERTa base vs large, with token length, timing embeddings and attention pooling |
+| `deberta_large_seeds.yaml` | `run_pooling.py` | does DeBERTa-large keep its one-seed gain; attention vs mean pooling on large |
+| `deberta_setup_punchline.yaml` | `run_pooling.py` | does reading title and body separately help DeBERTa (below) |
+| `d1_omni_readouts.yaml` | `d1_models.py` | which readout of Liquid AI's d1-omni-600M ranks posts best |
+| `glide_9b.yaml`, `glide_9b_clean8k.yaml` | `glide_models.py` | does scaling to GLiDE-9B help; then 4x the training data |
+| `minilm_optuna.yaml` | `tune_minilm.py` | Optuna study of MiniLM's fine-tuning settings (below) |
+| `minilm_tuned.yaml` | `tune_minilm.py` | one training run with the study's chosen settings: the model in production (`model-2`) |
+| `demo/minilm_tuned.yaml` | `tune_minilm.py` | a copy kept for the demo; files in `demo/` start nothing until moved into `experiments/` (`docs/demo.md`) |
+
 ## Overnight DeBERTa setup/punchline experiment
 
 `deberta_setup_punchline.yaml` tests whether the setup/punchline representation that helped the earlier MiniLM

@@ -52,8 +52,9 @@ Examples: `run_pooling-435M-deberta_large_attn4`, `dadjokes_models-22M-minilm_l6
    pre-release `rc-<n>` with `release.json`. It does not make the model the champion.
 5. Open a PR from `release` into `main` and merge. `deploy-production` rolls the staged image out to Kubernetes (k3s on
    VCL) under traffic and, only if no request failed and it wasn't rolled back, publishes `model-<n>` and promotes it
-   on Hugging Face (`release.json` next to the weights, tag `model-<n>`, `champion.json`). Until the first one there is
-   no champion. Only `minilm` models can be served (`pipeline/serve.py` `PREDICTORS`).
+   on Hugging Face (`release.json` next to the weights, tag `model-<n>`, `champion.json`). The current champion is
+   `model-2` (`tune_minilm-22M-tuned_s42`). Only `minilm` and `prototype` models can be served (`pipeline/serve.py`
+   `PREDICTORS`); `d1` and `glide` can be scored but not served.
 
 To retrain `pipeline/train.py`'s model instead (for example on new data), run
 `gh workflow run train-eval.yml --ref <branch>` and set `path: models/<MODEL_NAME>/model`, `type: minilm`.
