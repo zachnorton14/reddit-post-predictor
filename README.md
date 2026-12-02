@@ -2,17 +2,25 @@
 
 Predicts which Reddit text posts will reach the top 10% of engagement in their subreddit and calendar quarter,
 and ships the model through a CI/CD pipeline. The pipeline trains on an NCSU VCL GPU, gates each release against
-the model already deployed, and serves the winner on a VCL staging instance.
+the model already deployed, serves it on a VCL staging instance, and rolls it out to production on Kubernetes (k3s
+on VCL) with no downtime.
 
-The model that ships today is a fine-tuned MiniLM trained on r/dadjokes (`candidate.yaml`). It is scored on every
-subreddit in the dataset.
+**In production now:** `model-2`, `tune_minilm-22M-tuned_s42`. This is a MiniLM fine-tuned on r/dadjokes with the
+settings an Optuna study chose on validation ([`tune_minilm.py`](tune_minilm.py), named in
+[`candidate.yaml`](candidate.yaml)). It is scored on all 11 subreddits. On test, the release check measured macro
+`pr_auc` 0.1499, `top10_hit_rate` 17.3% and `spearman` 0.138. The model it replaced (`model-1`,
+`dadjokes_models-22M-minilm_l6`) scored 0.1464, 17.0% and 0.127. The rollout from `model-1` to `model-2` served
+568 requests with none failed. Details: the [`model-2` release](https://github.com/zachnorton14/reddit-post-predictor/releases/tag/model-2)
+and [`PROJECT_NOTES.md`](PROJECT_NOTES.md).
 
 - **Engagement:** `log1p(max(score, 0)) + log1p(max(num_comments, 0))`. The label is the top 10% within the
   post's subreddit and quarter.
 - **Splits by time:** train before 2024, validation 2024, test January 2025 to February 2026.
 - **Metrics:** `pr_auc` (average precision), `top10_hit_rate` and `spearman`, macro-averaged over subreddits.
 
-Team: Jonathan Duran-Ortiz, Zach Norton, Cooper Sizemore. Proposal: [`DevOps Project Proposal.txt`](DevOps%20Project%20Proposal.txt).
+Team: Jonathan Duran-Ortiz, Zach Norton, Cooper Sizemore. Proposals: [`DevOps Project Proposal.txt`](DevOps%20Project%20Proposal.txt)
+(this DevOps project) and [`CS422 - Predicting Social Media Post Success Proposal.docx`](CS422%20-%20Predicting%20Social%20Media%20Post%20Success%20Proposal.docx)
+(the original modeling project).
 
 ## Where to read next
 
@@ -22,6 +30,8 @@ Team: Jonathan Duran-Ortiz, Zach Norton, Cooper Sizemore. Proposal: [`DevOps Pro
 | Understand the workflows, VCL, secrets, storage, staging, rollback | [`docs/pipeline.md`](docs/pipeline.md) |
 | Name, change or ship the model | [`.claude/skills/model-release/SKILL.md`](.claude/skills/model-release/SKILL.md) |
 | Run a research experiment on the GPU | [`experiments/README.md`](experiments/README.md) |
+| Demo the pipeline end to end (experiment → production) | [`docs/demo.md`](docs/demo.md) |
+| Roll back staging or production | [`docs/pipeline.md`](docs/pipeline.md) "Rolling back staging" and "Production" |
 | Use the VCL client by hand | [`vcl/README.md`](vcl/README.md) |
 | See experiment results and decisions (newest first) | [`PROJECT_NOTES.md`](PROJECT_NOTES.md), [`MODEL_LOG.md`](MODEL_LOG.md), [`PROTOTYPES.md`](PROTOTYPES.md) |
 | See the project's progress against the proposal | [`status_report.md`](status_report.md) |
@@ -72,6 +82,7 @@ Full details, including runners and secrets: [`docs/pipeline.md`](docs/pipeline.
 | [`deploy-production.yml`](.github/workflows/deploy-production.yml) | push to `main`; manual = dry run (any branch) | rolls the staged `rc-<n>` image out to k3s on VCL under traffic, then tags `model-<n>` and promotes it on HF. A manual run tests that rollout and the rollback drills on a throwaway instance |
 | [`production-provision.yml`](.github/workflows/production-provision.yml) | manual | brings production up with the current champion ahead of a demo; promotes nothing |
 | [`rollback-drill.yml`](.github/workflows/rollback-drill.yml) | manual | on live production under traffic: a broken release is rolled back automatically, or the last release is undone |
+| [`production-rollout.yml`](.github/workflows/production-rollout.yml) | called by the three above (reusable, not run on its own) | one monitored change to production: reuse or reserve the `cpu-production` instance, run `infra/ansible/production.yml` under traffic from `scripts/probe.py`, record what serves, fail on any failed request |
 | [`train-eval.yml`](.github/workflows/train-eval.yml) | manual only | retrains `pipeline/train.py`'s model on a VCL GPU and uploads it to HF |
 | [`train-eval-modal.yml`](.github/workflows/train-eval-modal.yml) | manual only | the same on a Modal GPU, a paid fallback for when VCL is unavailable |
 | [`vcl-cleanup.yml`](.github/workflows/vcl-cleanup.yml) | every 30 minutes; manual | ends VCL reservations that a crashed job left open |
@@ -91,13 +102,14 @@ up with Ansible (`infra/ansible/`).
 | [`pipeline/experiment.py`](pipeline/experiment.py) | runs the runs listed in an experiment config and stores each on HF |
 | [`pipeline/serve.py`](pipeline/serve.py) | HTTP inference: `GET /health`, `POST /predict` |
 | [`candidate.yaml`](candidate.yaml) | the trained model the next release ships (HF folder, name, type) |
-| [`experiments/`](experiments/) | experiment configs (`<name>.yaml`) |
+| [`experiments/`](experiments/) | experiment configs (`<name>.yaml`), one per research question; indexed in [`experiments/README.md`](experiments/README.md). `experiments/demo/` holds configs that start nothing until moved up |
 | [`docker/train.Dockerfile`](docker/train.Dockerfile) | CUDA training image with the repo code |
 | [`docker/serve.Dockerfile`](docker/serve.Dockerfile) | CPU inference image with the model baked in (installs `requirements-serve.txt`) |
-| [`infra/ansible/`](infra/ansible/) | playbooks run on VCL instances: `train.yml` (train-eval), `gate.yml` (release-check), `experiment.yml`, `staging.yml` (deploy) |
-| [`infra/modal/train.py`](infra/modal/train.py) | the Modal fallback for train-eval |
-| [`vcl/`](vcl/) | Python client and CLI for the NCSU VCL API (`python -m vcl up/down/...`); profiles in `vcl/environments.yaml` |
-| [`webhook_relay/`](webhook_relay/) | Hugging Face Space that forwards dataset webhooks to GitHub to start data validation |
+| [`infra/ansible/`](infra/ansible/) | playbooks run on VCL instances: `train.yml` (train-eval, and GPU setup for the others), `gate.yml` (release-check), `experiment.yml` (experiment), `staging.yml` (deploy), `production.yml` (k3s install, rollout under traffic, automatic rollback) |
+| [`infra/k8s/serve.yaml.j2`](infra/k8s/serve.yaml.j2) | production Kubernetes manifest (namespace `prod`, 3 replicas, zero-downtime rollout settings, NodePort 30080) |
+| [`infra/modal/`](infra/modal/) | paid Modal fallbacks: `train.py` for train-eval, `glide.py` for one GLiDE-9B run on an H100 |
+| [`vcl/`](vcl/) | Python client and CLI for the NCSU VCL API (`python -m vcl up/down/connect/extend/...`): `client.py` (XML-RPC), `provision.py` (reserve, wait, inventory, end), `config.py` and `environments.yaml` (profiles such as `gpu-train-large`, `cpu-staging`, `cpu-production`), `cli.py`. See [`vcl/README.md`](vcl/README.md) |
+| [`webhook_relay/`](webhook_relay/) | Hugging Face Docker Space (`app.py`, FastAPI) that forwards dataset webhooks to GitHub `repository_dispatch` to start data validation |
 | [`validate_dataset.py`](validate_dataset.py) | dataset checks used by `data-validation.yml` |
 
 ### Pipeline helper scripts (`scripts/`)
@@ -108,7 +120,9 @@ up with Ansible (`infra/ansible/`).
 | [`scripts/compare_metrics.py`](scripts/compare_metrics.py) | the release gate: fails if the candidate regresses beyond tolerance |
 | [`scripts/release_version.py`](scripts/release_version.py) | picks the next `rc-<n>` / `model-<n>` version from git tags |
 | [`scripts/vcl_ledger.py`](scripts/vcl_ledger.py) | records the VCL reservations jobs hold, so `vcl-cleanup` can end leaked ones |
-| [`scripts/vcl_staging.py`](scripts/vcl_staging.py) | records which VCL reservation is staging, so the next deploy can replace it |
+| [`scripts/vcl_staging.py`](scripts/vcl_staging.py) | records which VCL reservation is staging and which is production, so the next deploy can replace or reuse it |
+| [`scripts/vcl_state.py`](scripts/vcl_state.py) | shared store for those records (JSON under `pipeline-state/vcl/` in the HF models repo), so both self-hosted controllers see the same state |
+| [`scripts/probe.py`](scripts/probe.py) | nonstop `/health` and `/predict` traffic during a production rollout, and the pass/fail traffic report (failed requests, latency, which version answered) |
 
 ### Data and research code
 
@@ -120,31 +134,37 @@ up with Ansible (`infra/ansible/`).
 | [`textonly_baselines.py`](textonly_baselines.py) | baseline models (logistic regression, trees, ...) on the text-only dataset |
 | [`dadjokes_models.py`](dadjokes_models.py), [`run_dadjokes_models.py`](run_dadjokes_models.py) | single-subreddit models on r/dadjokes, including the fine-tuned MiniLM that ships |
 | [`run_new_subreddits.py`](run_new_subreddits.py) | the dadjokes baselines on the four added subreddits |
+| [`tune_minilm.py`](tune_minilm.py) | Optuna study of MiniLM's fine-tuning settings (`study`) and one training run with the chosen settings (`tuned`, the model in production) |
 | [`run_d1_zero_shot.py`](run_d1_zero_shot.py) | zero-shot scores from Liquid AI's d1 model |
+| [`d1_models.py`](d1_models.py) | fine-tunes Liquid AI's d1-omni-600M on every subreddit (experiment runner and `d1` loader) |
+| [`glide_models.py`](glide_models.py) | LoRA fine-tune of Fastino's GLiDE-9B, the scaling test for d1 (experiment runner and `glide` loader) |
 | [`prototype_models.py`](prototype_models.py), [`run_prototypes.py`](run_prototypes.py) | neural prototypes (MiniLM, DeBERTa, setup/punchline) with posting-time metadata; validation-only selection |
 | [`run_pooling.py`](run_pooling.py) | input, timing and pooling ladder; the runner the experiment configs use |
 | [`predict_prototypes.py`](predict_prototypes.py), [`analyze_prototypes.py`](analyze_prototypes.py) | score new posts with a saved prototype; diagnostics on frozen predictions |
 | [`training_recovery.py`](training_recovery.py) | checkpoint snapshots for long local runs |
 | [`scripts/ceiling_check.py`](scripts/ceiling_check.py), [`scripts/good_post_check.py`](scripts/good_post_check.py), [`scripts/deberta_ensemble.py`](scripts/deberta_ensemble.py) | research analyses written up in `PROJECT_NOTES.md` |
 | [`text_subreddits.csv`](text_subreddits.csv) | the candidate subreddits considered for the text-only dataset |
-| `*.ipynb` | exploration and plots: `eda`, `baselines` (first sample); `textonly_eda`, `textonly_baselines` (text-only dataset); `results` (report figures) |
+| `*.ipynb` | exploration and plots: [`eda.ipynb`](eda.ipynb), [`baselines.ipynb`](baselines.ipynb) (first sample); [`textonly_eda.ipynb`](textonly_eda.ipynb), [`textonly_baselines.ipynb`](textonly_baselines.ipynb) (text-only dataset); [`results.ipynb`](results.ipynb) (report figures) |
 | [`results/`](results/) | small result tables and plots, one folder per experiment |
 
 ### Tests and config
 
 | Path | What it is |
 |---|---|
-| [`tests/`](tests/) | pytest suite, one file per module (`test_pipeline.py`, `test_serve.py`, `test_vcl.py`, ...). CI has no torch, GPU or network; tests that need torch skip themselves |
+| [`tests/`](tests/) | pytest suite, one file per module (`test_pipeline.py`, `test_serve.py`, `test_vcl.py`, ...), plus checks of the workflows, the production playbook and the k8s manifest (`test_production_workflows.py`, `test_production_playbook.py`, `test_k8s_manifest.py`). CI has no torch, GPU or network; tests that need torch skip themselves |
 | `requirements.txt`, `requirements-ci.txt`, `requirements-serve.txt` | full environment; CI lint and tests; inference image |
 | `ruff.toml` | lint rules (line length 130, notebooks excluded) |
+| `.gitignore`, `.dockerignore` | keep `data/`, `.env`, `.vcl_state.json` and other local files out of git and the images |
+| [`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md), [`.claude/skills/`](.claude/skills/) | rules for contributors and coding agents; the `model-release` skill |
 
 ## Outside the repo
 
 | What | Where |
 |---|---|
 | Dataset | HF dataset `jbduran/textonly-subreddit-predictors` (pinned by revision in the pipeline) |
-| Model weights, experiment runs, `champion.json` | HF model repo `zachnorton03/reddit-post-predictor-models` |
-| Training and serve images | GHCR: `ghcr.io/zachnorton14/reddit-post-predictor/train` and `/serve` |
+| Model weights, experiment runs, `champion.json`, `model-<n>` tags, shared VCL state (`pipeline-state/vcl/`) | HF model repo `zachnorton03/reddit-post-predictor-models` |
+| Training and serve images | GHCR: `ghcr.io/zachnorton14/reddit-post-predictor/train` and `/serve` (`serve:sha-<commit>`, `serve:model-<n>`, `serve:production`) |
 | Release candidates | GitHub pre-releases `rc-<n>`, each with `release.json` |
-| GPU and staging machines | NCSU VCL, reserved by the self-hosted controller |
+| Production releases | GitHub releases `model-<n>`, each with `release.json` and the rollout traffic report |
+| GPU, staging and production machines | NCSU VCL, reserved by the two self-hosted controllers; production runs k3s on a `cpu-production` instance |
 | Dataset webhook relay | a Hugging Face Docker Space running `webhook_relay/` |

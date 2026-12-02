@@ -4,8 +4,9 @@ Read this before you change anything. It applies to people and to coding agents 
 `CLAUDE.md` points here.
 
 The project predicts which Reddit text posts will reach the top 10% of engagement in their subreddit and quarter.
-The model that ships today is a fine-tuned MiniLM on r/dadjokes. A CI/CD pipeline trains it on a university GPU
-(NCSU VCL), compares it with the deployed model and ships it.
+The model in production today (`model-2`, `tune_minilm-22M-tuned_s42`) is a MiniLM fine-tuned on r/dadjokes with
+settings an Optuna study chose (`tune_minilm.py`). A CI/CD pipeline trains models on a university GPU (NCSU VCL),
+compares each with the deployed model, stages it on VCL and rolls it out to Kubernetes (k3s on VCL).
 
 ## Read first, by task
 
