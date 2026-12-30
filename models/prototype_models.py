@@ -21,8 +21,8 @@ import torch
 from torch import nn
 from transformers import AutoModel, AutoTokenizer, get_linear_schedule_with_warmup
 
-from dadjokes_models import META
-import training_recovery as recovery
+from models.dadjokes_models import META
+from models import training_recovery as recovery
 
 # Audited predecessor: same architectures, loss and preprocessing, without recovery.
 LEGACY_TRAINING_HASHES = {"700e4bb82addee670e703643256e00b5e4d356397b87c122a619cff6a3750698"}

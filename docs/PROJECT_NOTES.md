@@ -121,11 +121,11 @@ Both variants found 962 actual top-decile posts among their 2,976 highest-ranked
 validation posts. The source checkpoints were selected on 2024 validation, so both
 half-year comparisons are exploratory. Historical test and release evaluation remain pending.
 
-Run `python -m scripts.deberta_ensemble` to rebuild
+Run `python -m legacy.deberta_ensemble` to rebuild
 `results/deberta_ensemble/validation.csv` from pinned HF revisions. The evaluation joins
 each prediction to its Reddit post ID and verifies timestamps before averaging. With
 read access to the project's HF models repo, score a Parquet file of derived posting-time
-features with `python predict_prototypes.py features.parquet scores.parquet --model large3_base`.
+features with `python legacy/predict_prototypes.py features.parquet scores.parquet --model large3_base`.
 Use `--model large3` for the three-checkpoint version. The scorer uses the Transformers 5
 runtime in `requirements.txt` and loads one encoder at a time. Reloading the four weights
 on a laptop GPU reproduced the ranking of eight seed-42 sampled validation posts, with a
@@ -134,7 +134,7 @@ maximum absolute difference of 0.0095 in predicted log engagement (rounded up).
 ## Update 2026-11-17: a context-free "good post" score
 
 Question: can the model say whether a post is good, whatever its luck? Code: `prototype_models.CONTEXT`,
-`typical_context`, `neutral_context`, and `scripts/good_post_check.py`. Results: `results/good_post/<run>/`.
+`typical_context`, `neutral_context`, and `legacy/good_post_check.py`. Results: `results/good_post/<run>/`.
 
 - **Score:** a model's prediction with the posting context fixed to the most typical training values (12:00,
   Saturday, July, median subreddit activity, no author flair, median author post count). Only the post itself
@@ -171,7 +171,7 @@ What it means:
 ## Update 2026-11-17: how much posting-time signal is left (ceiling check)
 
 Question: is there signal the model is missing, or is it near what text and posting-time data allow? Script:
-`scripts/ceiling_check.py`. Results: `results/ceiling/summary.json`, `results/ceiling/gain.csv`.
+`legacy/ceiling_check.py`. Results: `results/ceiling/summary.json`, `results/ceiling/gain.csv`.
 
 - **Setup:** r/dadjokes, train 2019–2023 and validation 2024 (29,760 posts, base rate 10.0%). Test not loaded.
   History features use only earlier posts at least 7 days old, so their scores have settled. The gain check adds

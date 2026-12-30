@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from scripts import deberta_ensemble as ensemble
+from legacy import deberta_ensemble as ensemble
 
 
 def test_reorders_equal_timestamp_posts_before_blending():

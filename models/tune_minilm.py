@@ -1,11 +1,11 @@
 """Tune the shipped MiniLM's fine-tuning settings with an Optuna study, chosen on 2024 validation only.
 
-    python tune_minilm.py --models study --seeds 42 --dataset <hf dataset repo> --revision <sha> --output <dir>
-    python tune_minilm.py --models tuned --seeds 42 --dataset <hf dataset repo> --revision <sha> --output <dir>
-    python tune_minilm.py --models study --dataset <repo> --revision <sha> --trials 2 --max-train 2000 --per-sub 2000
+    python -m models.tune_minilm --models study --seeds 42 --dataset <hf dataset repo> --revision <sha> --output <dir>
+    python -m models.tune_minilm --models tuned --seeds 42 --dataset <hf dataset repo> --revision <sha> --output <dir>
+    python -m models.tune_minilm --models study --dataset <repo> --revision <sha> --trials 2 --max-train 2000 --per-sub 2000
 
 The experiment workflow calls it once per run, like any runner (see pipeline/experiment.py):
-    python tune_minilm.py --models <model> --seeds <seed> --output /out/runs --results /out/results --resume
+    python -m models.tune_minilm --models <model> --seeds <seed> --output /out/runs --results /out/results --resume
         --dataset <hf dataset repo> --revision <sha> [--epochs N]
 
 Models:
@@ -29,7 +29,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 BASE_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 MODELS = ("study", "tuned")
 # The shipped settings (dadjokes_models.finetune defaults). The study tries these first.
@@ -82,7 +82,7 @@ PRUNE_AFTER_TRIALS = 5
 
 def val_scores(model, val) -> dict:
     """Macro pr_auc, top10_hit_rate and spearman over every subreddit's 2024 validation, as pipeline.evaluate does."""
-    import dadjokes_models as dm
+    from models import dadjokes_models as dm
     from pipeline.evaluate import metrics
 
     p = dm.predict_net(model["net"], model["tok"], dm.text_of(val), model["max_len"], model["mu"], model["sd"])
@@ -93,7 +93,7 @@ def val_scores(model, val) -> dict:
 
 def epoch_score(predict, val) -> float:
     """Macro validation pr_auc of the weights after an epoch; `predict` maps texts to predictions."""
-    import dadjokes_models as dm
+    from models import dadjokes_models as dm
     from pipeline.evaluate import metrics
 
     return metrics(val, predict(dm.text_of(val)), split="val")["pr_auc"]
@@ -101,7 +101,7 @@ def epoch_score(predict, val) -> float:
 
 def train(data, params, on_epoch=None) -> dict:
     """Fine-tune MiniLM on dadjokes with `params`; returns what save() and val_scores() need."""
-    import dadjokes_models as dm
+    from models import dadjokes_models as dm
 
     return dm.finetune(data, model_name=BASE_MODEL, return_model=True, on_epoch=on_epoch, **params)["model"]
 

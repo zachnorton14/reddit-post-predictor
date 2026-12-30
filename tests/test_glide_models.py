@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import glide_models as gm
+from models import glide_models as gm
 from pipeline.evaluate import BODY_CHARS, LOADERS
 
 

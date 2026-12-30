@@ -17,10 +17,10 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("transformers")
 from transformers import BertConfig, BertModel, BertTokenizerFast, DebertaV2Config, DebertaV2Model
 
-import prototype_models as pm
-import training_recovery as recovery
-import run_prototypes as runner
-from run_prototypes import apply_pipeline, select_pipeline
+from models import prototype_models as pm
+from models import training_recovery as recovery
+from models import run_prototypes as runner
+from models.run_prototypes import apply_pipeline, select_pipeline
 
 
 def frame(n, start):

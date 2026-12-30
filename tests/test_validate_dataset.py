@@ -9,8 +9,8 @@ from unittest.mock import patch
 import duckdb
 import pandas as pd
 
-import textonly_baselines as tb
-import validate_dataset as vd
+from models import textonly_baselines as tb
+from dataset import validate_dataset as vd
 from pipeline.data import load_pinned
 
 # Two text posts a day in 2021-01, with the dataset's exact column types

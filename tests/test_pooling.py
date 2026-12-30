@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("torch")
 pytest.importorskip("transformers")
 
-import run_pooling as rp
+from models import run_pooling as rp
 from pipeline import experiment
 
 

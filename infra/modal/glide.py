@@ -18,7 +18,7 @@ DATASET = "jbduran/textonly-subreddit-predictors"
 REVISION = "0d0f857fb0811889ec29bd3dcaae738774165065"  # the revision d1_omni_readouts was scored on
 
 image = modal.Image.from_dockerfile(ROOT / "docker" / "train.Dockerfile", context_dir=ROOT).add_local_dir(
-    ROOT, REPO, ignore=[".git", ".venv", "data", "results", "artifacts", "**/__pycache__", "*.ipynb", "*.docx"]
+    ROOT, REPO, ignore=[".git", ".venv", "data", "results", "artifacts", "**/__pycache__", "**/*.ipynb", "**/*.docx", "**/*.pdf"]
 )
 app = modal.App("reddit-post-predictor-glide")
 runs = modal.Volume.from_name("glide-runs", create_if_missing=True)
@@ -31,7 +31,7 @@ def train(model: str, seed: int, train_per_sub: int, val_per_sub: int, epochs: i
           tag: str = "", allow_slow: bool = False):
     out = f"/runs/{tag}" if tag else "/runs"  # separate folders for runs of the same model and seed
     try:
-        subprocess.run(["python", "glide_models.py", "--models", model, "--seeds", str(seed), "--output", f"{out}/runs",
+        subprocess.run(["python", "-m", "models.glide_models", "--models", model, "--seeds", str(seed), "--output", f"{out}/runs",
                         "--results", f"{out}/results/{model}_s{seed}", "--dataset", DATASET, "--revision", REVISION,
                         "--max-train", str(train_per_sub), "--max-val", str(val_per_sub), "--epochs", str(epochs),
                         *(["--clean-train"] if clean_train else [])],
@@ -64,7 +64,7 @@ def score(run: str) -> dict:
     os.chdir(REPO)
     sys.path.insert(0, REPO)
     sys.modules.pop("glide", None)  # this file is /root/glide.py; GLiDE's own `glide` package must win the import
-    import glide_models
+    from models import glide_models
     from pipeline.data import load_eval
     from pipeline.evaluate import metrics
 

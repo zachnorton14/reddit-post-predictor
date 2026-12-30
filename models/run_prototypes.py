@@ -1,7 +1,7 @@
 """Train two architectures, freeze validation choices, then report historical test.
 
-Usage: python run_prototypes.py --report
-Small integration run: python run_prototypes.py --output data/prototypes/smoke
+Usage: python -m models.run_prototypes --report
+Small integration run: python -m models.run_prototypes --output data/prototypes/smoke
     --max-train 256 --max-val 128 --epochs 1 --models interaction
 """
 import argparse
@@ -15,12 +15,12 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import average_precision_score
 
-import prototype_models as pm
-from training_recovery import keep_system_awake
+from models import prototype_models as pm
+from models.training_recovery import keep_system_awake
 
 LEGACY_RUNNER_HASHES = {"973b555ae99f414bb89071a96180a3a53cdddd6cb7873d06a93b58bd26effa98"}
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 SPECS = {
     "interaction": pm.Spec(name="interaction", architecture="interaction", max_length=64,
                            hidden=128, body_chars=None, batch_size=64, accumulation=2),
@@ -45,7 +45,7 @@ def load_data(path=None):
     if path is not None:
         frame = pd.read_parquet(path)
     else:
-        import textonly_baselines as tb
+        from models import textonly_baselines as tb
         cfg = tb.Config(source=str(ROOT / "data/textonly/data/dadjokes/*/*.parquet"),
                         body_chars=None, max_train_per_sub=10**9, max_eval_per_sub=10**9)
         data = tb.load_data(cfg)

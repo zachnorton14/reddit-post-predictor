@@ -1,11 +1,11 @@
 """Ladder of input, timing and pooling changes to the prototype regression network, compared on 2024 validation.
 
-    python run_pooling.py --models minilm_base minilm_long minilm_time minilm_attn1 minilm_attn4 minilm_attn10
-    python run_pooling.py --models deberta_large_attn4 --seeds 42 43 44      # on a CUDA GPU
-    python run_pooling.py --output data/pooling/smoke --max-train 512 --max-val 256 --epochs 1 --models minilm_attn4
+    python -m models.run_pooling --models minilm_base minilm_long minilm_time minilm_attn1 minilm_attn4 minilm_attn10
+    python -m models.run_pooling --models deberta_large_attn4 --seeds 42 43 44      # on a CUDA GPU
+    python -m models.run_pooling --output data/pooling/smoke --max-train 512 --max-val 256 --epochs 1 --models minilm_attn4
 
 The experiment workflow (.github/workflows/experiment.yml) calls it once per run on pinned data:
-    python run_pooling.py --models <model> --seeds <seed> --output /out/runs --results /out/results --resume
+    python -m models.run_pooling --models <model> --seeds <seed> --output /out/runs --results /out/results --resume
         --dataset <hf dataset repo> --revision <sha> [--epochs N]
 
 Each rung changes one thing from the one before (see LADDER). Train 2019-2023, validation 2024, checkpoints and
@@ -18,10 +18,10 @@ from pathlib import Path
 
 import pandas as pd
 
-import prototype_models as pm
-from run_prototypes import load_data
+from models import prototype_models as pm
+from models.run_prototypes import load_data
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 PRETRAINED = {"minilm": "sentence-transformers/all-MiniLM-L6-v2", "deberta": "microsoft/deberta-v3-base",
               "deberta_large": "microsoft/deberta-v3-large"}
 CACHE = ROOT / "data/models/dadjokes_fullbody.parquet"

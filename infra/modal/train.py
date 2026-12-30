@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REPO = "/repo"
 
 image = modal.Image.from_dockerfile(ROOT / "docker" / "train.Dockerfile", context_dir=ROOT).add_local_dir(
-    ROOT, REPO, ignore=[".git", ".venv", "data", "results", "artifacts", "**/__pycache__", "*.ipynb", "*.docx"]
+    ROOT, REPO, ignore=[".git", ".venv", "data", "results", "artifacts", "**/__pycache__", "**/*.ipynb", "**/*.docx", "**/*.pdf"]
 )
 app = modal.App("reddit-post-predictor-train")
 

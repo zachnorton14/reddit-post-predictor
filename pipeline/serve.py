@@ -66,7 +66,7 @@ def clean_body(body: str, chars: int | None = BODY_CHARS) -> str:
     """The body as training saw it: cut at the first EDIT marker, stripped, then cut to `chars` characters."""
     global _EDIT
     if _EDIT is None:
-        from textonly_data import EDIT_RE
+        from dataset.textonly_data import EDIT_RE
 
         # ASCII: textonly_data.BODY_CLEAN_SQL runs in DuckDB (RE2), where \s is ASCII whitespace only. Python's
         # Unicode \s and str.strip() would also drop non-breaking spaces, so lengths would differ from training.
@@ -106,7 +106,7 @@ def post_features(post: dict, defaults: dict) -> dict:
 
 
 def load_minilm(model_dir: Path, meta: dict):
-    import dadjokes_models as dm
+    from models import dadjokes_models as dm
     from pipeline.evaluate import load_minilm as load
 
     net, tok = load(model_dir, meta)
@@ -117,8 +117,8 @@ def load_minilm(model_dir: Path, meta: dict):
 def load_prototype(model_dir: Path, meta: dict):
     import pandas as pd
 
-    import dadjokes_models as dm
-    import prototype_models as pm
+    from models import dadjokes_models as dm
+    from models import prototype_models as pm
 
     net, tok, prep = pm.load_checkpoint(model_dir, "cpu")
     defaults = dict(zip(dm.META, (float(v) for v in prep["mean"])))

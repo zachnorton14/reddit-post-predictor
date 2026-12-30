@@ -1,11 +1,16 @@
 """Ridge and gradient-boosting baselines from dadjokes_models.py on the four added subreddits.
 
-    python run_new_subreddits.py
+    python legacy/run_new_subreddits.py
 """
+
+import sys
+from pathlib import Path
 
 import pandas as pd
 
-import dadjokes_models as dm
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the repo root
+
+from models import dadjokes_models as dm  # noqa: E402
 
 # LocalLLaMA starts in 2023-12 (created inside the source's data gap), so it gets later split dates
 SPLITS = {

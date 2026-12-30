@@ -5,10 +5,10 @@ per subreddit per month: OUT_DIR/data/<subreddit>/<YYYY>/<MM>.parquet. NSFW and 
 dropped with the rules in reddit_data.py. All columns are kept.
 
 Usage:
-    python extract_subreddits.py --months 2025-12          # one month, for a test
-    python extract_subreddits.py --push                    # all months, push to HF after each year
-    python extract_subreddits.py --push-only               # upload what is already extracted
-    python extract_subreddits.py --subreddits wallstreetbets LocalLLaMA --push   # add subreddits to the dataset
+    python -m dataset.extract_subreddits --months 2025-12          # one month, for a test
+    python -m dataset.extract_subreddits --push                    # all months, push to HF after each year
+    python -m dataset.extract_subreddits --push-only               # upload what is already extracted
+    python -m dataset.extract_subreddits --subreddits wallstreetbets LocalLLaMA --push   # add subreddits to the dataset
 """
 
 import argparse
@@ -23,7 +23,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from huggingface_hub import HfApi, hf_hub_download
 
-from reddit_data import DELETED_SQL, NSFW_SQL
+from dataset.reddit_data import DELETED_SQL, NSFW_SQL
 
 SOURCE_REPO = "open-index/arctic"
 TARGET_REPO = "jbduran/textonly-subreddit-predictors"
