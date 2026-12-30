@@ -75,11 +75,19 @@ def test_check_command(tmp_path, capsys):
     assert "::error::" in capsys.readouterr().err
 
 
+def test_every_config_names_a_runner_in_models():
+    configs = sorted((ex.ROOT / "experiments").rglob("*.yaml"))
+    assert configs
+    for path in configs:
+        assert (ex.ROOT / "models" / ex.load_config(path)["runner"]).is_file(), path
+
+
 def test_runner_command_follows_the_contract(tmp_path):
     cfg = ex.load_config(write(tmp_path, GOOD + "epochs: 3\n"))
     cmd = ex.runner_command(cfg, "deberta_attn4", 43, Path("/out"), "o/d", "abc123")
-    assert cmd == [sys.executable, "run_pooling.py", "--models", "deberta_attn4", "--seeds", "43", "--output", "/out/runs",
-                   "--results", "/out/results", "--resume", "--dataset", "o/d", "--revision", "abc123", "--epochs", "3"]
+    assert cmd == [sys.executable, "-m", "models.run_pooling", "--models", "deberta_attn4", "--seeds", "43",
+                   "--output", "/out/runs", "--results", "/out/results", "--resume",
+                   "--dataset", "o/d", "--revision", "abc123", "--epochs", "3"]
     assert ex.hf_prefix(cfg, "0123456789abcdef") == "experiments/pooling_round1/0123456"
 
 
@@ -124,7 +132,8 @@ run.mkdir(parents=True)
 def test_main_runs_uploads_and_skips(tmp_path, monkeypatch):
     import huggingface_hub
 
-    (tmp_path / "fake_runner.py").write_text(FAKE_RUNNER)
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "fake_runner.py").write_text(FAKE_RUNNER)
     cfg = write(tmp_path, "runner: fake_runner.py\nruns:\n  - {model: m, seeds: [1, 2]}\n"
                           "  - {model: broken, seeds: [1]}\n", name="round1.yaml")
     done = tmp_path / "done_best.json"

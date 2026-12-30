@@ -1,6 +1,6 @@
 """How much posting-time signal is left: repost agreement, author history, and their gain over model predictions.
 
-    python scripts/ceiling_check.py --predictions data/pooling/minilm_attn4_s42/val_predictions.npy
+    python legacy/ceiling_check.py --predictions data/pooling/minilm_attn4_s42/val_predictions.npy
 
 Train and validation only (test is never loaded). History features use only earlier posts at least 7 days old, so
 their scores have settled. The gain check fits a logistic regression on one half of 2024 and scores the other half
@@ -42,7 +42,7 @@ def main(argv=None):
     from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import average_precision_score
 
-    import run_pooling as rp
+    from models import run_pooling as rp
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--predictions", type=Path, required=True, help="val_predictions.npy from a run_pooling run")

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-import dadjokes_models as dm
+from models import dadjokes_models as dm
 from pipeline.data import EVAL_PER_SUB, load_eval
 
 
@@ -42,21 +42,21 @@ def predict_minilm(model_dir, meta, data):
 
 def predict_prototype(model_dir, meta, data):
     """A run saved by prototype_models.train (experiment runners such as run_pooling.py): encoder/, head.pt, spec.json."""
-    import prototype_models as pm
+    from models import prototype_models as pm
 
     return pm.predict_checkpoint(model_dir, data.test)
 
 
 def predict_d1(model_dir, meta, data):
     """A run saved by d1_models.train: weights.safetensors, spec.json, best.json (its ranking score)."""
-    import d1_models
+    from models import d1_models
 
     return d1_models.predict(model_dir, data.test)
 
 
 def predict_glide(model_dir, meta, data):
     """A run saved by glide_models.train: LoRA adapters and readout in weights.safetensors, spec.json, best.json."""
-    import glide_models
+    from models import glide_models
 
     return glide_models.predict(model_dir, data.test)
 

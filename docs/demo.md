@@ -37,7 +37,7 @@ Use that folder in step 2.
 - The first run on a branch can also rebuild the training image, which adds time.
 - When it ends, the PR gets a results table: the run's validation `pr_auc`, `top10_hit_rate` and `spearman`, next to
   the deployed champion's row. The old shipped settings scored 0.1424 macro AP and 16.1% top-10 hit rate on
-  validation (`MODEL_LOG.md`); expect about 0.15 for the tuned run.
+  validation (`docs/MODEL_LOG.md`); expect about 0.15 for the tuned run.
 - The weights are stored on Hugging Face at `experiments/minilm_tuned_demo/<short commit>/tuned_s42/`. The table links
   that folder.
 

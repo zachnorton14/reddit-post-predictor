@@ -12,8 +12,8 @@ from pathlib import Path
 
 import duckdb
 
-from extract_subreddits import OUT_DIR, SUBREDDITS, TARGET_REPO
-from reddit_data import POST_TYPE_SQL
+from dataset.extract_subreddits import OUT_DIR, SUBREDDITS, TARGET_REPO
+from dataset.reddit_data import POST_TYPE_SQL
 
 SOURCES = {
     "local": str(OUT_DIR / "data/*/*/*.parquet"),

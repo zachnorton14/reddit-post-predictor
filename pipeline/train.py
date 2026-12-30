@@ -2,14 +2,14 @@
 
     python -m pipeline.train --dataset <hf dataset repo> --revision <sha> --out <dir>
 
-Settings are the ones chosen on validation in PROJECT_NOTES.md; the test split is never used here.
+Settings are the ones chosen on validation in docs/PROJECT_NOTES.md; the test split is never used here.
 """
 
 import argparse
 import json
 from pathlib import Path
 
-import dadjokes_models as dm
+from models import dadjokes_models as dm
 from pipeline.data import load_pinned
 
 # Set by hand whenever the model changes (format: .claude/skills/model-release/SKILL.md)

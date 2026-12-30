@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 pytest.importorskip("optuna")
-import tune_minilm as tm  # noqa: E402
+from models import tune_minilm as tm  # noqa: E402
 
 
 def fakes(score_of):

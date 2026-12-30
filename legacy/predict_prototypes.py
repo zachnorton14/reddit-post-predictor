@@ -5,15 +5,18 @@ Scores rank posts; they are not calibrated probabilities of success.
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
 
-from dadjokes_models import CATEGORICAL, META
-import prototype_models as pm
-from scripts import deberta_ensemble
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the repo root
+
+from models.dadjokes_models import CATEGORICAL, META  # noqa: E402
+from models import prototype_models as pm  # noqa: E402
+from legacy import deberta_ensemble  # noqa: E402
 
 
 def score_frame(frame, run=Path("data/prototypes/full"), reference=Path("data/improvements/full"), model="selected"):

@@ -1,7 +1,7 @@
 # Project status report
 
 Team: Jonathan Duran-Ortiz (jbduran), Zach Norton (zanorton), Cooper Sizemore (cgsizem3).
-Proposal: [`DevOps Project Proposal.txt`](DevOps%20Project%20Proposal.txt). Pipeline details: [`docs/pipeline.md`](docs/pipeline.md).
+Proposal: [`proposals/DevOps Project Proposal.txt`](proposals/DevOps%20Project%20Proposal.txt). Pipeline details: [`docs/pipeline.md`](pipeline.md).
 
 ## Update 2026-12-01: all six stages run
 
@@ -21,7 +21,7 @@ The report below was written before stages 5 and 6 existed. Since then:
   `rollback-drill.yml` checks an automatic rollback and an undo on live production. A separate inference latency
   benchmark and an A/B traffic split were not built.
 
-Full details: [`docs/pipeline.md`](docs/pipeline.md) "Staging" and "Production"; how to repeat it: [`docs/demo.md`](docs/demo.md).
+Full details: [`docs/pipeline.md`](pipeline.md) "Staging" and "Production"; how to repeat it: [`docs/demo.md`](demo.md).
 
 ## Where we are (original report)
 

@@ -4,6 +4,7 @@ This script never chooses or tunes a model.
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -12,8 +13,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-import prototype_models as pm
-from run_prototypes import ROOT, load_data
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the repo root
+
+from models import prototype_models as pm  # noqa: E402
+from models.run_prototypes import ROOT, load_data  # noqa: E402
 
 
 def analyze(run, data_path=None):

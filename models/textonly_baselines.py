@@ -1,4 +1,4 @@
-"""Baseline models for the text-only subreddit dataset. `textonly_baselines.ipynb` runs and plots them.
+"""Baseline models for the text-only subreddit dataset. `notebooks/textonly_baselines.ipynb` runs and plots them.
 
 Features are built in named groups (subreddit, timing, structure, history, text), so that an ablation can
 measure what each group adds, and new groups (for example text embeddings) or larger models plug in later.
@@ -30,7 +30,7 @@ from sklearn.naive_bayes import MultinomialNB
 from sklearn.neural_network import MLPClassifier
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-import textonly_data as td
+from dataset import textonly_data as td
 
 SPLITS = ("train", "val", "test")
 

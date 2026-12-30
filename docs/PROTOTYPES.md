@@ -90,7 +90,7 @@ From the repository root, with the existing `.venv` and local pretrained models:
 ```powershell
 $env:HF_HUB_OFFLINE='1'
 $env:TOKENIZERS_PARALLELISM='false'
-.\.venv\Scripts\python.exe run_prototypes.py --report
+.\.venv\Scripts\python.exe -m models.run_prototypes --report
 ```
 
 For the existing interrupted run, use this instead:
@@ -98,7 +98,7 @@ For the existing interrupted run, use this instead:
 ```powershell
 $env:HF_HUB_OFFLINE='1'
 $env:TOKENIZERS_PARALLELISM='false'
-.\.venv\Scripts\python.exe -u run_prototypes.py --report --threads 4 --resume
+.\.venv\Scripts\python.exe -u -m models.run_prototypes --report --threads 4 --resume
 ```
 
 Keep the laptop plugged in with its lid open. The runner requests that Windows
@@ -138,7 +138,7 @@ Pretrained checkpoints, if absent, can be downloaded as ordinary files on Window
 Offline smoke test and integration tests:
 
 ```powershell
-.\.venv\Scripts\python.exe run_prototypes.py --output data/prototypes/smoke_new --max-train 128 --max-val 128 --epochs 1
+.\.venv\Scripts\python.exe -m models.run_prototypes --output data/prototypes/smoke_new --max-train 128 --max-val 128 --epochs 1
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
@@ -155,8 +155,8 @@ but bitwise reproducibility across CUDA/hardware versions is not guaranteed.
 Rebuild the report without retraining:
 
 ```powershell
-.\.venv\Scripts\python.exe run_prototypes.py --report-only
-.\.venv\Scripts\python.exe analyze_prototypes.py
+.\.venv\Scripts\python.exe -m models.run_prototypes --report-only
+.\.venv\Scripts\python.exe legacy/analyze_prototypes.py
 ```
 
 ## Artifacts and inference
@@ -167,7 +167,7 @@ Rebuild the report without retraining:
   rule and reference distributions.
 - `results/prototypes/full/`: metrics, summary, standalone PNG/SVG comparison,
   paired weekly-bootstrap intervals and run manifest.
-- `analyze_prototypes.py` adds quarterly and seen/novel-title breakdowns,
+- `legacy/analyze_prototypes.py` adds quarterly and seen/novel-title breakdowns,
   a quarter stability chart, changes in top-10% picks, and concrete error examples.
   It only analyzes frozen predictions; it never changes model selection.
 - `prototype_models.predict_checkpoint(path, frame)` scores a new prototype.
@@ -179,7 +179,7 @@ Rebuild the report without retraining:
 Score a Parquet table of derived features without any labels or outcomes:
 
 ```powershell
-.\.venv\Scripts\python.exe predict_prototypes.py data/new_post_features.parquet data/new_predictions.parquet --model selected
+.\.venv\Scripts\python.exe legacy/predict_prototypes.py data/new_post_features.parquet data/new_predictions.parquet --model selected
 ```
 
 Use `--model interaction` or `--model deberta` for a standalone prototype. The

@@ -6,7 +6,7 @@
 
 Config (experiments/<name>.yaml):
 
-    runner: run_pooling.py          # script at the repo root that follows the runner contract below
+    runner: run_pooling.py          # script in models/ that follows the runner contract below
     runs:
       - {model: deberta_attn4, seeds: [42, 43, 44]}
       - {model: deberta_large_attn4, seeds: [42]}
@@ -16,8 +16,8 @@ Config (experiments/<name>.yaml):
 
 Runner contract, called once per run from the repo root:
 
-    python <runner> --models <model> --seeds <seed> --output <dir>/runs --results <dir>/results --resume \\
-        --dataset <hf repo> --revision <sha> [--epochs N]
+    python -m models.<runner without .py> --models <model> --seeds <seed> --output <dir>/runs \\
+        --results <dir>/results --resume --dataset <hf repo> --revision <sha> [--epochs N]
 
 It must write <dir>/runs/<model>_s<seed>/best.json, save the weights so the config's `type` loader can read them, and
 never load or score test. Each finished run is then scored on 2024 validation of every subreddit by pipeline.evaluate
@@ -70,7 +70,7 @@ def load_config(path) -> dict:
         raise ConfigError(f"{path}: unknown keys {sorted(unknown)}; allowed: {sorted(KEYS)}")
     runner = cfg.get("runner")
     if not isinstance(runner, str) or not RUNNER.match(runner):
-        raise ConfigError(f"{path}: `runner` must be a script at the repo root, like run_pooling.py")
+        raise ConfigError(f"{path}: `runner` must be a script in models/, like run_pooling.py")
     runs = cfg.get("runs")
     if not isinstance(runs, list) or not runs:
         raise ConfigError(f"{path}: `runs` must be a non-empty list of {{model, seeds}}")
@@ -121,8 +121,9 @@ def hf_prefix(cfg, commit) -> str:
 
 
 def runner_command(cfg, model, seed, out, dataset, revision) -> list[str]:
-    cmd = [sys.executable, cfg["runner"], "--models", model, "--seeds", str(seed), "--output", str(out / "runs"),
-           "--results", str(out / "results"), "--resume", "--dataset", dataset, "--revision", revision]
+    cmd = [sys.executable, "-m", f"models.{Path(cfg['runner']).stem}", "--models", model, "--seeds", str(seed),
+           "--output", str(out / "runs"), "--results", str(out / "results"), "--resume",
+           "--dataset", dataset, "--revision", revision]
     if cfg["epochs"]:
         cmd += ["--epochs", str(cfg["epochs"])]
     return cmd

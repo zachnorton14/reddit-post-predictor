@@ -17,7 +17,7 @@ To ship a run, put its folder in `candidate.yaml` at the repo root (see `.claude
 
 ## Configs here
 
-Each config's header comment says what it tests. Results are in `PROJECT_NOTES.md` (newest first).
+Each config's header comment says what it tests. Results are in `docs/PROJECT_NOTES.md` (newest first).
 
 | Config | Runner | Question |
 |---|---|---|

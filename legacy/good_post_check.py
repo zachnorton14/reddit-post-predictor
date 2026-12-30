@@ -1,6 +1,6 @@
 """Does a context-free "good post" score predict how a joke does on average, better than one post's own result does?
 
-    python scripts/good_post_check.py --checkpoint data/pooling/minilm_attn4_s42
+    python legacy/good_post_check.py --checkpoint data/pooling/minilm_attn4_s42
 
 The quality score is the model's prediction with the posting context (hour, weekday, month, subreddit activity,
 author history; prototype_models.CONTEXT) fixed to the most typical training values, so it depends only on the post.
@@ -27,8 +27,8 @@ def normalize(text):
 
 
 def main(argv=None):
-    import prototype_models as pm
-    import run_pooling as rp
+    from models import prototype_models as pm
+    from models import run_pooling as rp
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint", type=Path, required=True, help="a finished run_pooling run directory")

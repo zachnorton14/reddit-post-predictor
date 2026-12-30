@@ -6,20 +6,20 @@ the model already deployed, serves it on a VCL staging instance, and rolls it ou
 on VCL) with no downtime.
 
 **In production now:** `model-2`, `tune_minilm-22M-tuned_s42`. This is a MiniLM fine-tuned on r/dadjokes with the
-settings an Optuna study chose on validation ([`tune_minilm.py`](tune_minilm.py), named in
+settings an Optuna study chose on validation ([`models/tune_minilm.py`](models/tune_minilm.py), named in
 [`candidate.yaml`](candidate.yaml)). It is scored on all 11 subreddits. On test, the release check measured macro
 `pr_auc` 0.1499, `top10_hit_rate` 17.3% and `spearman` 0.138. The model it replaced (`model-1`,
 `dadjokes_models-22M-minilm_l6`) scored 0.1464, 17.0% and 0.127. The rollout from `model-1` to `model-2` served
 568 requests with none failed. Details: the [`model-2` release](https://github.com/zachnorton14/reddit-post-predictor/releases/tag/model-2)
-and [`PROJECT_NOTES.md`](PROJECT_NOTES.md).
+and [`docs/PROJECT_NOTES.md`](docs/PROJECT_NOTES.md).
 
 - **Engagement:** `log1p(max(score, 0)) + log1p(max(num_comments, 0))`. The label is the top 10% within the
   post's subreddit and quarter.
 - **Splits by time:** train before 2024, validation 2024, test January 2025 to February 2026.
 - **Metrics:** `pr_auc` (average precision), `top10_hit_rate` and `spearman`, macro-averaged over subreddits.
 
-Team: Jonathan Duran-Ortiz, Zach Norton, Cooper Sizemore. Proposals: [`DevOps Project Proposal.txt`](DevOps%20Project%20Proposal.txt)
-(this DevOps project) and [`CS422 - Predicting Social Media Post Success Proposal.docx`](CS422%20-%20Predicting%20Social%20Media%20Post%20Success%20Proposal.docx)
+Team: Jonathan Duran-Ortiz, Zach Norton, Cooper Sizemore. Proposals: [`docs/proposals/DevOps Project Proposal.txt`](docs/proposals/DevOps%20Project%20Proposal.txt)
+(this DevOps project) and [`docs/proposals/CS422 - Predicting Social Media Post Success Proposal.docx`](docs/proposals/CS422%20-%20Predicting%20Social%20Media%20Post%20Success%20Proposal.docx)
 (the original modeling project).
 
 ## Where to read next
@@ -33,8 +33,9 @@ Team: Jonathan Duran-Ortiz, Zach Norton, Cooper Sizemore. Proposals: [`DevOps Pr
 | Demo the pipeline end to end (experiment → production) | [`docs/demo.md`](docs/demo.md) |
 | Roll back staging or production | [`docs/pipeline.md`](docs/pipeline.md) "Rolling back staging" and "Production" |
 | Use the VCL client by hand | [`vcl/README.md`](vcl/README.md) |
-| See experiment results and decisions (newest first) | [`PROJECT_NOTES.md`](PROJECT_NOTES.md), [`MODEL_LOG.md`](MODEL_LOG.md), [`PROTOTYPES.md`](PROTOTYPES.md) |
-| See the project's progress against the proposal | [`status_report.md`](status_report.md) |
+| See experiment results and decisions (newest first) | [`docs/PROJECT_NOTES.md`](docs/PROJECT_NOTES.md), [`docs/MODEL_LOG.md`](docs/MODEL_LOG.md), [`docs/PROTOTYPES.md`](docs/PROTOTYPES.md) |
+| Read the final report | [`docs/final_report.pdf`](docs/final_report.pdf) |
+| See the project's progress against the proposal | [`docs/status_report.md`](docs/status_report.md) |
 
 ## Quick start
 
@@ -75,7 +76,7 @@ Full details, including runners and secrets: [`docs/pipeline.md`](docs/pipeline.
 | Workflow | Trigger | What it does |
 |---|---|---|
 | [`ci.yml`](.github/workflows/ci.yml) | PR into `dev`; manual | Ruff and pytest (job `lint-test`, required on `dev`) |
-| [`data-validation.yml`](.github/workflows/data-validation.yml) | PR into `dev` that changes dataset code; HF dataset webhook (via `webhook_relay/`); manual | checks the dataset's columns, missing values, time splits and leakage (`validate_dataset.py`) |
+| [`data-validation.yml`](.github/workflows/data-validation.yml) | PR into `dev` that changes dataset code; HF dataset webhook (via `webhook_relay/`); manual | checks the dataset's columns, missing values, time splits and leakage (`dataset/validate_dataset.py`) |
 | [`experiment.yml`](.github/workflows/experiment.yml) | push to a feature branch that changes `experiments/*.yaml`; manual | trains every listed run on a VCL L40S, scores on validation, stores the runs on HF, posts a table on the PR |
 | [`release-check.yml`](.github/workflows/release-check.yml) | PR from `dev` into `release` | scores the `candidate.yaml` model against the latest `rc-<n>` (else the champion) on test; job `trained-candidate` is required on `release` |
 | [`deploy.yml`](.github/workflows/deploy.yml) | push to `release` | builds the serve image, deploys it to the VCL staging instance, checks `/health` and `/predict`, publishes `rc-<n>` |
@@ -110,7 +111,7 @@ up with Ansible (`infra/ansible/`).
 | [`infra/modal/`](infra/modal/) | paid Modal fallbacks: `train.py` for train-eval, `glide.py` for one GLiDE-9B run on an H100 |
 | [`vcl/`](vcl/) | Python client and CLI for the NCSU VCL API (`python -m vcl up/down/connect/extend/...`): `client.py` (XML-RPC), `provision.py` (reserve, wait, inventory, end), `config.py` and `environments.yaml` (profiles such as `gpu-train-large`, `cpu-staging`, `cpu-production`), `cli.py`. See [`vcl/README.md`](vcl/README.md) |
 | [`webhook_relay/`](webhook_relay/) | Hugging Face Docker Space (`app.py`, FastAPI) that forwards dataset webhooks to GitHub `repository_dispatch` to start data validation |
-| [`validate_dataset.py`](validate_dataset.py) | dataset checks used by `data-validation.yml` |
+| [`dataset/validate_dataset.py`](dataset/validate_dataset.py) | dataset checks used by `data-validation.yml` |
 
 ### Pipeline helper scripts (`scripts/`)
 
@@ -128,23 +129,23 @@ up with Ansible (`infra/ansible/`).
 
 | Path | What it is |
 |---|---|
-| [`extract_subreddits.py`](extract_subreddits.py) | builds the dataset: extracts the text-only subreddits from the Arctic Shift archive and pushes them to HF |
-| [`textonly_data.py`](textonly_data.py) | loads the dataset into DuckDB; labels, edit-marker cutting and other shared definitions |
-| [`reddit_data.py`](reddit_data.py) | loads the earlier sampled Arctic Shift shards (first EDA and baselines) |
-| [`textonly_baselines.py`](textonly_baselines.py) | baseline models (logistic regression, trees, ...) on the text-only dataset |
-| [`dadjokes_models.py`](dadjokes_models.py), [`run_dadjokes_models.py`](run_dadjokes_models.py) | single-subreddit models on r/dadjokes, including the fine-tuned MiniLM that ships |
-| [`run_new_subreddits.py`](run_new_subreddits.py) | the dadjokes baselines on the four added subreddits |
-| [`tune_minilm.py`](tune_minilm.py) | Optuna study of MiniLM's fine-tuning settings (`study`) and one training run with the chosen settings (`tuned`, the model in production) |
-| [`run_d1_zero_shot.py`](run_d1_zero_shot.py) | zero-shot scores from Liquid AI's d1 model |
-| [`d1_models.py`](d1_models.py) | fine-tunes Liquid AI's d1-omni-600M on every subreddit (experiment runner and `d1` loader) |
-| [`glide_models.py`](glide_models.py) | LoRA fine-tune of Fastino's GLiDE-9B, the scaling test for d1 (experiment runner and `glide` loader) |
-| [`prototype_models.py`](prototype_models.py), [`run_prototypes.py`](run_prototypes.py) | neural prototypes (MiniLM, DeBERTa, setup/punchline) with posting-time metadata; validation-only selection |
-| [`run_pooling.py`](run_pooling.py) | input, timing and pooling ladder; the runner the experiment configs use |
-| [`predict_prototypes.py`](predict_prototypes.py), [`analyze_prototypes.py`](analyze_prototypes.py) | score new posts with a saved prototype; diagnostics on frozen predictions |
-| [`training_recovery.py`](training_recovery.py) | checkpoint snapshots for long local runs |
-| [`scripts/ceiling_check.py`](scripts/ceiling_check.py), [`scripts/good_post_check.py`](scripts/good_post_check.py), [`scripts/deberta_ensemble.py`](scripts/deberta_ensemble.py) | research analyses written up in `PROJECT_NOTES.md` |
-| [`text_subreddits.csv`](text_subreddits.csv) | the candidate subreddits considered for the text-only dataset |
-| `*.ipynb` | exploration and plots: [`eda.ipynb`](eda.ipynb), [`baselines.ipynb`](baselines.ipynb) (first sample); [`textonly_eda.ipynb`](textonly_eda.ipynb), [`textonly_baselines.ipynb`](textonly_baselines.ipynb) (text-only dataset); [`results.ipynb`](results.ipynb) (report figures) |
+| [`dataset/extract_subreddits.py`](dataset/extract_subreddits.py) | builds the dataset: extracts the text-only subreddits from the Arctic Shift archive and pushes them to HF |
+| [`dataset/textonly_data.py`](dataset/textonly_data.py) | loads the dataset into DuckDB; labels, edit-marker cutting and other shared definitions |
+| [`dataset/reddit_data.py`](dataset/reddit_data.py) | loads the earlier sampled Arctic Shift shards (first EDA and baselines) |
+| [`models/textonly_baselines.py`](models/textonly_baselines.py) | baseline models (logistic regression, trees, ...) on the text-only dataset |
+| [`models/dadjokes_models.py`](models/dadjokes_models.py), [`legacy/run_dadjokes_models.py`](legacy/run_dadjokes_models.py) | single-subreddit models on r/dadjokes, including the fine-tuned MiniLM that ships |
+| [`legacy/run_new_subreddits.py`](legacy/run_new_subreddits.py) | the dadjokes baselines on the four added subreddits |
+| [`models/tune_minilm.py`](models/tune_minilm.py) | Optuna study of MiniLM's fine-tuning settings (`study`) and one training run with the chosen settings (`tuned`, the model in production) |
+| [`legacy/run_d1_zero_shot.py`](legacy/run_d1_zero_shot.py) | zero-shot scores from Liquid AI's d1 model |
+| [`models/d1_models.py`](models/d1_models.py) | fine-tunes Liquid AI's d1-omni-600M on every subreddit (experiment runner and `d1` loader) |
+| [`models/glide_models.py`](models/glide_models.py) | LoRA fine-tune of Fastino's GLiDE-9B, the scaling test for d1 (experiment runner and `glide` loader) |
+| [`models/prototype_models.py`](models/prototype_models.py), [`models/run_prototypes.py`](models/run_prototypes.py) | neural prototypes (MiniLM, DeBERTa, setup/punchline) with posting-time metadata; validation-only selection |
+| [`models/run_pooling.py`](models/run_pooling.py) | input, timing and pooling ladder; the runner the experiment configs use |
+| [`legacy/predict_prototypes.py`](legacy/predict_prototypes.py), [`legacy/analyze_prototypes.py`](legacy/analyze_prototypes.py) | score new posts with a saved prototype; diagnostics on frozen predictions |
+| [`models/training_recovery.py`](models/training_recovery.py) | checkpoint snapshots for long local runs |
+| [`legacy/ceiling_check.py`](legacy/ceiling_check.py), [`legacy/good_post_check.py`](legacy/good_post_check.py), [`legacy/deberta_ensemble.py`](legacy/deberta_ensemble.py) | research analyses written up in `docs/PROJECT_NOTES.md` |
+| [`results/text_subreddits.csv`](results/text_subreddits.csv) | the candidate subreddits considered for the text-only dataset |
+| `notebooks/` | exploration and plots: [`notebooks/eda.ipynb`](notebooks/eda.ipynb), [`notebooks/baselines.ipynb`](notebooks/baselines.ipynb) (first sample); [`notebooks/textonly_eda.ipynb`](notebooks/textonly_eda.ipynb), [`notebooks/textonly_baselines.ipynb`](notebooks/textonly_baselines.ipynb) (text-only dataset); [`notebooks/results.ipynb`](notebooks/results.ipynb) (report figures) |
 | [`results/`](results/) | small result tables and plots, one folder per experiment |
 
 ### Tests and config
