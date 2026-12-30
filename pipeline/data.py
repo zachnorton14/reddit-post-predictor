@@ -8,9 +8,9 @@ from pathlib import Path
 import pandas as pd
 from huggingface_hub import snapshot_download
 
-import dadjokes_models as dm
-import textonly_baselines as tb
-import textonly_data as td
+from models import dadjokes_models as dm
+from models import textonly_baselines as tb
+from dataset import textonly_data as td
 
 ROOT = Path(__file__).resolve().parents[1]
 

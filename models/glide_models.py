@@ -1,8 +1,8 @@
 """LoRA fine-tune of Fastino's GLiDE-9B (Qwen3.5-9B decision model) on every subreddit. Experiment runner + loader.
 
-    python glide_models.py --models glide_noul --seeds 42 --output data/glide/runs --results data/glide/results \\
+    python -m models.glide_models --models glide_noul --seeds 42 --output data/glide/runs --results data/glide/results \\
         --dataset jbduran/textonly-subreddit-predictors --revision <sha> [--epochs N]
-    python glide_models.py ... --max-train 8 --max-val 8 --epochs 1          # smoke run
+    python -m models.glide_models ... --max-train 8 --max-val 8 --epochs 1          # smoke run
 
 The scaling test for d1_models.py: the same posts, the same state text (d1_models.state_text) and the same questions,
 asked of a 9B model instead of a 0.6B one. GLiDE reads its whole prompt (full-attention layers see every token) and
@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-import d1_models as d1
+from models import d1_models as d1
 
 BASE = "fastino/GLiDE-9B"
 BASE_REVISION = "ab54df5acba0eebf7df45560ffdaacd64e32df3b"  # pinned: the model's own package (glide/) is imported from it

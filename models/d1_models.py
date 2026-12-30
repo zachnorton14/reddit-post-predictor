@@ -1,8 +1,8 @@
 """Fine-tune Liquid AI's d1-omni-600M to rank text posts by engagement on every subreddit. Experiment runner + loader.
 
-    python d1_models.py --models d1_score10 --seeds 42 --output data/d1/runs --results data/d1/results \\
+    python -m models.d1_models --models d1_score10 --seeds 42 --output data/d1/runs --results data/d1/results \\
         --dataset jbduran/textonly-subreddit-predictors --revision <sha> [--epochs N]
-    python d1_models.py ... --max-train 64 --max-val 64 --epochs 1          # smoke run on a laptop
+    python -m models.d1_models ... --max-train 64 --max-val 64 --epochs 1          # smoke run on a laptop
 
 d1 reads a post as a "state" and answers a question about it with its own decision head, so the posting context
 (subreddit, local time, how busy the subreddit was, the author's history here) is written into the state text.

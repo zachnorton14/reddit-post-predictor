@@ -20,7 +20,7 @@ type: prototype
 
 Format: `<source>-<params>[-<detail>...]`
 
-- `<source>`: the `.py` file that trains the model, without `.py` (for example `run_pooling`, `dadjokes_models`).
+- `<source>`: the `.py` file in `models/` that trains the model, without folder or `.py` (for example `run_pooling`, `dadjokes_models`).
 - `<params>`: total trainable parameters, rounded, with `K`, `M` or `B` (for example `22M`, `435M`, `0.6B`).
 - `<detail>`: optional parts that tell two models apart: base model, pooling, LoRA rank, max tokens.
 - Lowercase letters, digits, `_` and `.` only. Parts are joined with `-`. No dates.

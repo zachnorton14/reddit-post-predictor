@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import d1_models as d1
+from models import d1_models as d1
 from pipeline.evaluate import BODY_CHARS, LOADERS
 
 

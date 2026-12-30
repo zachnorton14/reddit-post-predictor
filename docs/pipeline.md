@@ -194,10 +194,10 @@ model ships, by the blocking gate.
 3. Each finished run and the deployed champion are scored by the same `pipeline.evaluate --split val` on every
    subreddit (`val_eval.json` in the run's folder). The workflow posts a table of the macro averages and the AP per
    subreddit, every run next to the champion, on the branch's open PR (or in the run summary if there's no PR).
-4. Write up the result in `PROJECT_NOTES.md` in the PR, by hand.
+4. Write up the result in `docs/PROJECT_NOTES.md` in the PR, by hand.
 
 ```yaml
-runner: run_pooling.py          # script at the repo root that follows the runner contract
+runner: run_pooling.py          # script in models/ that follows the runner contract
 runs:
   - {model: deberta_attn4, seeds: [42, 43, 44]}
   - {model: deberta_large_attn4, seeds: [42]}
@@ -209,7 +209,7 @@ from_commit: 63fb1f1            # optional; reuse the runs stored at that commit
 ```
 
 **Runner contract.** Called once per run, from the repo root, in the training image:
-`python <runner> --models <model> --seeds <seed> --output <dir>/runs --results <dir>/results --resume --dataset
+`python -m models.<runner without .py> --models <model> --seeds <seed> --output <dir>/runs --results <dir>/results --resume --dataset
 <repo> --revision <sha> [--epochs N]`. It must load data only from the pinned revision, never load or score test,
 write `<dir>/runs/<model>_s<seed>/best.json`, and save the weights so the config's `type` loader can score them.
 

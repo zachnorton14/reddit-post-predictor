@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-import textonly_baselines as tb
-import textonly_data as td
+from models import textonly_baselines as tb
+from dataset import textonly_data as td
 
 
 class TreeModelsTest(unittest.TestCase):

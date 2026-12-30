@@ -3,8 +3,8 @@
 Runs on the local extract or on a Hugging Face dataset repo (downloaded first). Exits with status 1 if any check
 fails, so CI can gate on it.
 
-    python validate_dataset.py                                         # local extract in data/textonly
-    python validate_dataset.py --repo jbduran/textonly-subreddit-predictors
+    python -m dataset.validate_dataset                                         # local extract in data/textonly
+    python -m dataset.validate_dataset --repo jbduran/textonly-subreddit-predictors
 """
 
 import argparse
@@ -15,10 +15,10 @@ from pathlib import Path
 import duckdb
 from huggingface_hub import snapshot_download
 
-import textonly_baselines as tb
-import textonly_data as td
-from extract_subreddits import OUT_DIR
-from reddit_data import DELETED_SQL, NSFW_SQL
+from models import textonly_baselines as tb
+from dataset import textonly_data as td
+from dataset.extract_subreddits import OUT_DIR
+from dataset.reddit_data import DELETED_SQL, NSFW_SQL
 
 # "INT" accepts any integer width: the source stores title_length as INTEGER in 2021-05..2022-08
 COLUMNS = {

@@ -5,7 +5,7 @@ Read this before you change anything. It applies to people and to coding agents 
 
 The project predicts which Reddit text posts will reach the top 10% of engagement in their subreddit and quarter.
 The model in production today (`model-2`, `tune_minilm-22M-tuned_s42`) is a MiniLM fine-tuned on r/dadjokes with
-settings an Optuna study chose (`tune_minilm.py`). A CI/CD pipeline trains models on a university GPU (NCSU VCL),
+settings an Optuna study chose (`models/tune_minilm.py`). A CI/CD pipeline trains models on a university GPU (NCSU VCL),
 compares each with the deployed model, stages it on VCL and rolls it out to Kubernetes (k3s on VCL).
 
 ## Read first, by task
@@ -18,8 +18,20 @@ compares each with the deployed model, stages it on VCL and rolls it out to Kube
 | Roll back a bad staging release | `docs/pipeline.md` "Rolling back staging" |
 | Run research experiments on the GPU | `docs/pipeline.md` "Experiments", `pipeline/experiment.py` |
 | Demo the pipeline end to end (tuned MiniLM) | `docs/demo.md` |
-| Experiments, results, past decisions | `PROJECT_NOTES.md` (newest first), `MODEL_LOG.md` |
-| Dataset checks and leakage rules | `validate_dataset.py`, `textonly_data.py` |
+| Experiments, results, past decisions | `docs/PROJECT_NOTES.md` (newest first), `docs/MODEL_LOG.md` |
+| Dataset checks and leakage rules | `dataset/validate_dataset.py`, `dataset/textonly_data.py` |
+
+## Where code goes
+
+| Folder | What belongs there |
+|---|---|
+| `models/` | model code and experiment runners. Run them as `python -m models.<name>` from the repo root |
+| `dataset/` | extracting, loading and validating the dataset (`python -m dataset.<name>`) |
+| `pipeline/`, `scripts/`, `infra/`, `docker/`, `vcl/` | what the workflows run |
+| `legacy/` | finished one-off research scripts. No workflow uses them; don't import them from other folders |
+| `notebooks/`, `docs/`, `results/` | exploration; notes, reports and proposals; small result tables |
+
+Keep `.py` files out of the repo root: the images and the workflows' image cache keys cover only these folders.
 
 ## Setup
 
@@ -82,7 +94,7 @@ data.
 ## Changing the model
 
 Follow `.claude/skills/model-release/SKILL.md`. In short:
-1. Add the model to an experiment runner (for example `run_pooling.py`, saving with `prototype_models.train`) and
+1. Add the model to an experiment runner (for example `models/run_pooling.py`, saving with `prototype_models.train`) and
    train it with an experiment config. Keep the existing defaults so other scripts keep working.
 2. Name it: `<source .py name>-<param count>[-<detail>...]`, lowercase, no dates. Example:
    `run_pooling-435M-deberta_large_attn4`.
@@ -136,7 +148,7 @@ These rules keep the results honest. Break them and the numbers mean nothing.
 
 ## Recording results
 
-- Add a dated section at the top of `PROJECT_NOTES.md` for each finished experiment. Give the model, data, splits,
+- Add a dated section at the top of `docs/PROJECT_NOTES.md` for each finished experiment. Give the model, data, splits,
   seeds, and validation and test metrics, and say what the result means.
 - Put generated tables and plots in `results/<experiment>/`. Keep them small; put large files in `data/`, which
   is ignored.

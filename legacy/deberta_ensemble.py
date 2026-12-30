@@ -1,7 +1,7 @@
 """Evaluate or score fixed averages of saved r/dadjokes DeBERTa checkpoints.
 
-    python -m scripts.deberta_ensemble
-    python predict_prototypes.py features.parquet scores.parquet --model large3
+    python -m legacy.deberta_ensemble
+    python legacy/predict_prototypes.py features.parquet scores.parquet --model large3
 
 Input to predict is the same posting-time feature table as predict_prototypes.py.
 All members return log-engagement scores on the original scale. Each gets one vote.
@@ -14,8 +14,8 @@ import numpy as np
 import pandas as pd
 from huggingface_hub import snapshot_download
 
-import dadjokes_models as dm
-import textonly_data as td
+from models import dadjokes_models as dm
+from dataset import textonly_data as td
 
 MODEL_REPO = "zachnorton03/reddit-post-predictor-models"
 MODEL_REVISION = "cb322b7ed38f7142eb4a609d158a05b713c4a146"
@@ -84,7 +84,7 @@ def evaluate():
 
 
 def predict(frame, model):
-    from prototype_models import predict_checkpoint
+    from models.prototype_models import predict_checkpoint
 
     scores = []
     for member in MODELS[model]:

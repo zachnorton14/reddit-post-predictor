@@ -15,8 +15,7 @@ on:
         required: false
   pull_request:
     branches: [dev]
-    paths: ["validate_dataset.py", "textonly_data.py", "textonly_baselines.py", "reddit_data.py",
-            "extract_subreddits.py", "requirements-ci.txt", ".github/workflows/data-validation.yml"]
+    paths: ["dataset/**", "models/textonly_baselines.py", "requirements-ci.txt", ".github/workflows/data-validation.yml"]
 
 env:
   REPO: ${{ github.event.client_payload.repo || inputs.repo || 'jbduran/textonly-subreddit-predictors' }}
@@ -40,7 +39,7 @@ jobs:
       - name: Validate ${{ env.REPO }}
         run: |
           set -o pipefail
-          python validate_dataset.py --repo "$REPO" ${REVISION:+--revision "$REVISION"} | tee report.txt
+          python -m dataset.validate_dataset --repo "$REPO" ${REVISION:+--revision "$REVISION"} | tee report.txt
       - name: Job summary
         if: always()
         run: |

@@ -10,7 +10,8 @@ WORKDIR /repo
 RUN pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.14"
 COPY requirements-serve.txt .
 RUN pip install -r requirements-serve.txt
-COPY *.py ./
+COPY models/ models/
+COPY dataset/ dataset/
 COPY pipeline/ pipeline/
 COPY model/ /model/
 # Load the model and score one post now, so a broken model fails the build. This also downloads the base encoder's

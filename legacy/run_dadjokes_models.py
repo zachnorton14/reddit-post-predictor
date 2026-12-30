@@ -1,16 +1,20 @@
-"""Reproduce the dadjokes model comparison in PROJECT_NOTES.md. Caches and predictions go to data/models/.
+"""Reproduce the dadjokes model comparison in docs/PROJECT_NOTES.md. Caches and predictions go to data/models/.
 
-    python run_dadjokes_models.py            # all models (fine-tuning takes ~25 min on an M3 Max)
-    python run_dadjokes_models.py --no-finetune
+    python legacy/run_dadjokes_models.py            # all models (fine-tuning takes ~25 min on an M3 Max)
+    python legacy/run_dadjokes_models.py --no-finetune
 """
 
 import argparse
 import pickle
+import sys
+from pathlib import Path
 
 import numpy as np
 from sklearn.linear_model import LinearRegression
 
-import dadjokes_models as dm
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the repo root
+
+from models import dadjokes_models as dm  # noqa: E402
 
 
 def main():

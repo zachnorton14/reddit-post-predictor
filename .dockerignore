@@ -3,6 +3,7 @@
 data/
 results/
 **/__pycache__/
-*.ipynb
+**/*.ipynb
 .env
-*.docx
+**/*.docx
+**/*.pdf
